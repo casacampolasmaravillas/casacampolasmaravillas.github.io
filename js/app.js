@@ -797,6 +797,15 @@
     activarModoPrueba();
     prepararModoAutomatico();
     renderCal(); renderGuests();
+    // Fechas ocupadas al instante en el servidor (bloqueos manuales del panel y reservas web). Solo fechas.
+    if (data.api_reservas && data.cotizacion_en_linea) {
+      fetch(data.api_reservas.replace(/\/$/, '') + '/api/ocupadas', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(d => {
+        const extra = ((d && d.ocupadas) || []).filter(valido);
+        if (!extra.length) return;
+        extra.forEach(b => { for (let x = b.desde; x < b.hasta; x = addDays(x, 1)) busy.add(x); });
+        renderCal();
+      }).catch(() => { });
+    }
   }).catch(() => {
     $('#cal-months').innerHTML = '<p>No pudimos cargar el calendario. Escribinos por WhatsApp y te pasamos disponibilidad y precio.</p>';
   });

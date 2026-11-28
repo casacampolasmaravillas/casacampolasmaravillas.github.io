@@ -37,7 +37,10 @@ function ical(env) {
     bloqueaCanales: false,
     async consultar({ ingreso, salida, propia }) {
       const v = await revisarEnVivo(env, ingreso, salida, propia ? listaNoches(ingreso, salida) : []);
-      if (v.ocupadas_en.length) return { estado: 'ocupado', detalle: `ocupado en ${v.ocupadas_en.join(' y ')}` };
+      // Solo es conflicto COMPROBADO si la plataforma lo marca como reserva; un cierre sin datos (Booking usa
+      // «CLOSED - Not available» para reservas y para días cerrados) es ambiguo.
+      if (v.claras.length) return { estado: 'ocupado', detalle: `reserva en ${v.claras.join(' y ')}` };
+      if (v.ocupadas_en.length) return { estado: 'ambiguo', detalle: `cerrado/no disponible en ${v.ocupadas_en.join(' y ')} (sin indicar si es una reserva)` };
       if (v.fallaron.length) return { estado: 'duda', detalle: `sin respuesta de ${v.fallaron.join(', ')}` };
       return { estado: 'libre', detalle: `consultado en vivo: ${v.consultadas.join(', ')}${v.reflejos.length ? ` (en ${v.reflejos.join(' y ')} figura nuestro propio bloqueo exportado)` : ''}`, reflejo: v.reflejos.length > 0 };
     },

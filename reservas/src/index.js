@@ -22,6 +22,7 @@
 */
 import { PANEL_HTML } from './panel-html.js';
 import { recordarDevoluciones, reconciliarGestor } from './operacion.js';
+import { bloquesManuales } from './bloqueos.js';
 import { esRutaInternaMP, iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, enviarAyuda, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago, recordarBloqueos } from './automatico.js';
 
 const MAX_NOCHES = 30;
@@ -47,6 +48,7 @@ export default {
       }
       const wg = url.pathname.match(/^\/api\/webhooks\/gestor\/([A-Za-z0-9_-]{1,100})$/);
       if (wg && req.method === 'POST') return await webhookGestor(req, env, wg[1]);
+      if (url.pathname === '/api/ocupadas' && req.method === 'GET') return await ocupadasPublicas(env, cors);
       if (url.pathname === '/api/cotizar' && req.method === 'POST') {
         const esPrueba = await claveDePruebaValida(req, env);
         if (!esPrueba) await limitar(env.LIMITE_COTIZAR, req);
@@ -211,6 +213,8 @@ async function revisarDisponibilidad(env, casa, e, { incluirPruebas = true } = {
   const ph = claves.map(() => '?').join(',');
   const { results } = await env.DB.prepare(`SELECT n.fecha FROM noches n WHERE n.fecha IN (${ph})`).bind(...claves).all();
   const ocupadasDB = new Set(results.map(r => r.fecha.replace(/^P:/, '')));
+  // Bloqueos manuales del panel (Booking, Airbnb o personal): ocupan las fechas al instante, en prueba y en real.
+  try { const man = await env.DB.prepare(`SELECT fecha FROM noches_manuales WHERE fecha IN (${noches.map(() => '?').join(',')})`).bind(...noches).all(); for (const x of man.results) ocupadasDB.add(x.fecha); } catch { }
   // 2) Reservas directas cargadas a mano + 3) copia de Booking/Airbnb publicada.
   const sync = await calendarioPublicado(env);
   const externas = [...(casa.ocupadas || []), ...((sync && sync.ocupadas) || [])];
@@ -1082,10 +1086,18 @@ function unirBloques(bloques) {
   for (const b of ord) { const u = out[out.length - 1]; if (u && b.desde <= u.hasta) { if (b.hasta > u.hasta) u.hasta = b.hasta; } else out.push({ desde: b.desde, hasta: b.hasta }); }
   return out;
 }
+// Para el calendario de la web: noches ocupadas por reservas web reales y bloqueos manuales. Solo fechas, nunca datos.
+async function ocupadasPublicas(env, cors) {
+  const [{ results }, man] = await Promise.all([env.DB.prepare("SELECT r.ingreso desde, r.salida hasta FROM reservas r WHERE r.origen <> 'prueba' AND EXISTS (SELECT 1 FROM noches n WHERE n.reserva_id = r.id)").all(), bloquesManuales(env)]);
+  const hoy = hoyAR();
+  const ocupadas = unirBloques([...results, ...man].filter(b => b.hasta > hoy));
+  return json({ ocupadas }, 200, { ...cors, 'cache-control': 'public, max-age=30' });
+}
 async function bloquesPropios(env) {
   const { results } = await env.DB.prepare(`SELECT r.ingreso desde, r.salida hasta FROM reservas r
     WHERE r.origen <> 'prueba' AND EXISTS (SELECT 1 FROM noches n WHERE n.reserva_id = r.id)`).all();
-  return results.map(r => ({ ...r, fuente: 'web' }));
+  const man = await bloquesManuales(env);
+  return [...results.map(r => ({ ...r, fuente: 'web' })), ...man.map(b => ({ desde: b.desde, hasta: b.hasta, fuente: b.origen === 'personal' ? 'directa' : b.origen }))];
 }
 async function calendarioExportado(env, plataforma) {
   const [casa, sync, propios] = await Promise.all([datosCasa(env), calendarioPublicado(env), bloquesPropios(env)]);
@@ -1148,7 +1160,7 @@ const esReflejo = (b, propias) => /casacampolasmaravillas/i.test(b.uid || '')
     && listaNoches(b.desde, b.hasta).every(d => propias.has(d)));
 // extraPropias: noches de la reserva que se está confirmando (ya exportadas a las plataformas si es real).
 export async function revisarEnVivo(env, ingreso, salida, extraPropias = []) {
-  const fuentes = fuentesIcal(env), noches = listaNoches(ingreso, salida), resultado = { ocupadas_en: [], fallaron: [], consultadas: [], reflejos: [] };
+  const fuentes = fuentesIcal(env), noches = listaNoches(ingreso, salida), resultado = { ocupadas_en: [], fallaron: [], consultadas: [], reflejos: [], claras: [] };
   if (!fuentes.length) { resultado.fallaron.push('sin calendarios configurados'); return resultado; }
   const propias = await nochesExportadas(env).catch(() => new Set());
   for (const d of extraPropias) propias.add(d);
@@ -1159,12 +1171,15 @@ export async function revisarEnVivo(env, ingreso, salida, extraPropias = []) {
       const t = await r.text();
       if (!r.ok || !t.includes('BEGIN:VCALENDAR') || !t.includes('END:VCALENDAR')) throw new Error('respuesta inválida');
       resultado.consultadas.push(f.nombre);
-      let ocupado = false, reflejo = false;
+      let ocupado = false, claro = false, reflejo = false;
       for (const b of parseIcalSimple(t)) {
         if (!listaNoches(b.desde, b.hasta).some(d => noches.includes(d))) continue;
-        if (esReflejo(b, propias)) reflejo = true; else ocupado = true;
+        if (esReflejo(b, propias)) reflejo = true;
+        else { ocupado = true; if (/reserved|reserva/i.test(b.resumen || '')) claro = true; }
       }
+      // ocupadas_en: cualquier ocupación (no se acepta una reserva nueva). claras: figura como RESERVA de la plataforma.
       if (ocupado) resultado.ocupadas_en.push(f.nombre); else if (reflejo) resultado.reflejos.push(f.nombre);
+      if (claro) resultado.claras.push(f.nombre);
     } catch { resultado.fallaron.push(f.nombre); }
   }));
   return resultado;

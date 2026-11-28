@@ -25,7 +25,7 @@ th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);verti
 .cal{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}.mes{background:var(--card);border-radius:10px;padding:10px;box-shadow:0 1px 3px #0001}
 .mes h3{margin:0 0 6px;font-size:1rem}.dias{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
 .dia{min-height:42px;border-radius:6px;padding:2px 4px;font-size:12px;background:#f3efe6}.dia b{display:block}.dia span{font-size:10px;display:block;line-height:1.15;overflow:hidden}
-.t-confirmada{background:#c9d6b8}.t-retenida{background:#f4d9b3}.t-externa{background:#d9d4e8}.t-directa_manual{background:#cfe0ea}.t-prueba{background:repeating-linear-gradient(45deg,#f3efe6,#f3efe6 4px,#e8c9b9 4px,#e8c9b9 8px)}
+.t-confirmada{background:#c9d6b8}.t-retenida{background:#f4d9b3}.t-externa{background:#d9d4e8}.t-directa_manual{background:#cfe0ea}.t-manual{background:#e7b8a6}.blq{background:#fff;border:1px solid #ddd;border-radius:12px;padding:12px;margin:0 0 14px}.blq label{display:block;margin:6px 0 2px;font-size:.9em}.blq input,.blq select{width:100%;box-sizing:border-box;font-size:16px;padding:10px}.blq .fila2{display:grid;grid-template-columns:1fr 1fr;gap:8px}.blq button.grande{width:100%;padding:12px;font-size:16px;margin-top:10px}.bm{border:1px solid #e3cfc5;border-radius:10px;padding:10px;margin:8px 0;background:#fffaf7}.bm button{margin:6px 6px 0 0}.t-prueba{background:repeating-linear-gradient(45deg,#f3efe6,#f3efe6 4px,#e8c9b9 4px,#e8c9b9 8px)}
 .ley{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}.ley i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:4px}
 dialog{border:0;border-radius:12px;max-width:760px;width:94vw;padding:18px;box-shadow:0 10px 40px #0004}dialog::backdrop{background:#0005}
 .ev{font-size:13px;border-left:3px solid var(--line);padding:2px 0 2px 10px;margin:4px 0}.ev b{font-weight:600}
@@ -134,9 +134,32 @@ async function verDetalle(id) {
   $('#dlg').showModal();
 }
 var calOff = 0;
+var NOMBRE_ORIGEN = { booking: 'Booking', airbnb: 'Airbnb', personal: 'Bloqueo personal' };
+function formBloqueo(bl) {
+  var h = '<div class="blq"><h2>Bloquear fechas</h2><p class="m">Para reservas que entraron por Booking o Airbnb, o para uso personal. Las fechas quedan ocupadas en la web al instante.</p>' +
+    '<div class="fila2"><div><label for="b-desde">Ingreso</label><input type="date" id="b-desde"></div><div><label for="b-hasta">Salida</label><input type="date" id="b-hasta"></div></div>' +
+    '<label for="b-origen">Origen</label><select id="b-origen"><option value="">Elegí…</option><option value="booking">Booking</option><option value="airbnb">Airbnb</option><option value="personal">Bloqueo personal</option></select>' +
+    '<label for="b-nota">Nota (opcional: nombre o número de la reserva)</label><input id="b-nota" maxlength="200">' +
+    '<button class="pri grande" id="b-crear">Bloquear fechas</button><p class="msg" id="b-msg"></p></div>';
+  h += '<h2>Bloqueos manuales activos (' + bl.activos.length + ')</h2>';
+  h += bl.activos.length ? bl.activos.map(function (b) {
+    return '<div class="bm"><b>' + esc(NOMBRE_ORIGEN[b.origen] || b.origen) + '</b> · ' + f(b.desde) + ' → ' + f(b.hasta) + ' (salida)' + (b.nota ? '<div class="m">' + esc(b.nota) + '</div>' : '') +
+      '<div class="m">Cargado por ' + esc(b.creado_por || '') + ' el ' + fh(b.creado) + (b.actualizado && b.actualizado !== b.creado ? ' · editado ' + fh(b.actualizado) : '') + '</div>' +
+      '<button data-bm="editar" data-id="' + b.id + '" data-desde="' + b.desde + '" data-hasta="' + b.hasta + '">Editar fechas</button><button class="no" data-bm="liberar" data-id="' + b.id + '">Liberar</button></div>';
+  }).join('') : '<p class="vacio">No hay bloqueos manuales.</p>';
+  if (bl.auditoria.length) h += '<details><summary>Historial de bloqueos</summary>' + bl.auditoria.map(function (x) { var dt = {}; try { dt = JSON.parse(x.detalle || '{}'); } catch (e) { } return '<div class="ev"><b>' + esc(x.accion) + '</b> #' + esc(x.bloqueo_id) + ' · ' + esc(x.por || '') + ' · ' + fh(x.fecha) + (dt.desde ? ' · ' + f(dt.desde) + ' → ' + f(dt.hasta) : dt.despues ? ' · ' + f(dt.despues.desde) + ' → ' + f(dt.despues.hasta) : '') + '</div>'; }).join('') + '</details>';
+  return h;
+}
+async function enviarBloqueo(url, body) {
+  try { return await post(url, body); }
+  catch (e) {
+    if (e.codigo === 'reserva_existente' && confirm(e.message + '\n\n¿Bloquear igual?')) { body.forzar = true; return await post(url, body); }
+    throw e;
+  }
+}
 async function verCalendario() {
   var base = new Date(), hoy = new Date(base.getFullYear(), base.getMonth() + calOff, 1), desde = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-01';
-  var d = await api('/api/admin/calendario?desde=' + desde + '&meses=4'), html = '<h2>Calendario de ocupación</h2><p><button id="cal-ant"' + (calOff <= 0 ? ' disabled' : '') + '>‹ Meses anteriores</button><button id="cal-sig">Meses siguientes ›</button></p><div class="ley"><span><i class="t-confirmada"></i>Confirmada (web)</span><span><i class="t-retenida"></i>Retenida / pago en curso</span><span><i class="t-externa"></i>Booking / Airbnb</span><span><i class="t-directa_manual"></i>Directa cargada a mano</span><span><i class="t-prueba"></i>Prueba (no bloquea)</span></div><div class="cal">';
+  var d = await api('/api/admin/calendario?desde=' + desde + '&meses=4'), bl = await api('/api/admin/bloqueos'), html = formBloqueo(bl) + '<h2>Calendario de ocupación</h2><p><button id="cal-ant"' + (calOff <= 0 ? ' disabled' : '') + '>‹ Meses anteriores</button><button id="cal-sig">Meses siguientes ›</button></p><div class="ley"><span><i class="t-confirmada"></i>Confirmada (web)</span><span><i class="t-retenida"></i>Retenida / pago en curso</span><span><i class="t-externa"></i>Booking / Airbnb</span><span><i class="t-manual"></i>Bloqueo manual (panel)</span><span><i class="t-directa_manual"></i>Directa cargada a mano</span><span><i class="t-prueba"></i>Prueba (no bloquea)</span></div><div class="cal">';
   for (var k = 0; k < 4; k++) {
     var m0 = new Date(hoy.getFullYear(), hoy.getMonth() + k, 1), dias = new Date(m0.getFullYear(), m0.getMonth() + 1, 0).getDate(), lead = (m0.getDay() + 6) % 7;
     var tm = m0.toLocaleDateString('es-AR', { month: 'long', year: 'numeric' });
@@ -148,7 +171,7 @@ async function verCalendario() {
     }
     html += '</div></div>';
   }
-  $('#v-calendario').innerHTML = html + '</div><p class="m">Sincronización con Booking/Airbnb: ' + (d.sincronizado ? fh(d.sincronizado) : 'sin datos') + '. Bloqueos manuales: próximamente.</p>';
+  $('#v-calendario').innerHTML = html + '</div><p class="m">Sincronización con Booking/Airbnb: ' + (d.sincronizado ? fh(d.sincronizado) : 'sin datos') + '. Los bloqueos manuales nunca se liberan solos.</p>';
   $('#cal-ant').onclick = function () { calOff = Math.max(0, calOff - 4); verCalendario(); };
   $('#cal-sig').onclick = function () { calOff = Math.min(16, calOff + 4); verCalendario(); };
 }
@@ -163,6 +186,34 @@ var actual = 'resumen';
 function mostrar(t) { actual = t; document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === t); }); Object.keys(VISTAS).forEach(function (k) { $('#v-' + k).hidden = k !== t; }); return VISTAS[t]().catch(function (e) { $('#v-' + t).innerHTML = '<p class="msg">' + esc(e.message) + '</p>'; }); }
 $('#tabs').onclick = function (e) { var b = e.target.closest('button[data-t]'); if (b) mostrar(b.dataset.t); };
 $('#dlg-x').onclick = function () { $('#dlg').close(); };
+document.addEventListener('click', async function (e) {
+  var bc = e.target.closest('#b-crear'), bm = e.target.closest('button[data-bm]');
+  if (!bc && !bm) return;
+  try {
+    if (bc) {
+      var body = { desde: $('#b-desde').value, hasta: $('#b-hasta').value, origen: $('#b-origen').value, nota: $('#b-nota').value };
+      if (!body.desde || !body.hasta || !body.origen) { $('#b-msg').textContent = 'Completá ingreso, salida y origen.'; return; }
+      bc.disabled = true; bc.textContent = 'Bloqueando…';
+      var r = await enviarBloqueo('/api/admin/bloqueos', body);
+      alert(r.repetido ? 'Ese bloqueo ya estaba cargado.' : '✓ Fechas bloqueadas: ' + f(r.bloqueo.desde) + ' → ' + f(r.bloqueo.hasta) + '. Ya no se pueden reservar por la web.');
+      return mostrar('calendario');
+    }
+    var id = bm.dataset.id;
+    if (bm.dataset.bm === 'editar') {
+      var nd = prompt('Nueva fecha de INGRESO (AAAA-MM-DD):', bm.dataset.desde); if (!nd) return;
+      var nh = prompt('Nueva fecha de SALIDA (AAAA-MM-DD):', bm.dataset.hasta); if (!nh) return;
+      await enviarBloqueo('/api/admin/bloqueos/' + id, { desde: nd.trim(), hasta: nh.trim() });
+      alert('✓ Bloqueo actualizado.'); return mostrar('calendario');
+    }
+    var pv = await post('/api/admin/bloqueos/' + id + '/liberar', {});
+    var txt = '¿Liberar el bloqueo ' + (NOMBRE_ORIGEN[pv.bloqueo.origen] || '') + ' ' + f(pv.bloqueo.desde) + ' → ' + f(pv.bloqueo.hasta) + '?\n\n' +
+      (pv.siguen_ocupadas_por.length ? '⚠️ Esas fechas SEGUIRÁN ocupadas por: ' + pv.siguen_ocupadas_por.join('; ') + '.' : 'No encontramos otra reserva ni retención en esas fechas: quedarán disponibles en la web.') +
+      (pv.calendarios_sin_respuesta.length ? '\n⚠️ No respondieron: ' + pv.calendarios_sin_respuesta.join(', ') + ' (no se pudo comprobar en vivo).' : '');
+    if (!confirm(txt)) return;
+    await post('/api/admin/bloqueos/' + id + '/liberar', { confirmado: true, motivo: prompt('Motivo (opcional, p. ej. «cancelada en Booking»):') || '' });
+    alert('✓ Bloqueo liberado.'); return mostrar('calendario');
+  } catch (err) { alert(err.message); if (bc) { bc.disabled = false; bc.textContent = 'Bloquear fechas'; } }
+});
 document.addEventListener('change', async function (e) {
   var c = e.target.closest('input[data-bloq]'); if (!c) return;
   c.disabled = true;

@@ -21,6 +21,7 @@ import {
   exigirModoPrueba, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
 } from './index.js';
 import { proveedorPara } from './disponibilidad.js';
+import { apiBloqueos, bloquesManuales } from './bloqueos.js';
 import { reservasPausadas, cambiarPausa, ejecutarDevolucion, devolverSiCorresponde, leerConfig, escribirConfig } from './operacion.js';
 
 const enc = new TextEncoder();
@@ -96,7 +97,7 @@ export async function iniciarReserva(req, env, ctx, cors) {
   // b) Proveedor externo EN VIVO (iCal o gestor de canales). Ante la duda, no se cobra.
   const prov = proveedorPara(env, { origen });
   const vivo = await prov.consultar({ ingreso: e.ingreso, salida: e.salida });
-  if (vivo.estado === 'ocupado') throw new ErrorUsuario('no_disponible', 'Esas fechas acaban de ocuparse en otra plataforma. Elegí otras fechas.', 409);
+  if (vivo.estado === 'ocupado' || vivo.estado === 'ambiguo') throw new ErrorUsuario('no_disponible', 'Esas fechas acaban de ocuparse en otra plataforma. Elegí otras fechas.', 409);
   if (vivo.estado !== 'libre') {
     const ult = await leerConfig(env, 'aviso_calendarios_falla');
     if (!ult || Date.now() - Date.parse(ult) > 3600e3) {
@@ -390,11 +391,10 @@ async function confirmarSinGestor(env, r) {
   try { vivo = await proveedorPara(env, r).consultar({ ingreso: r.ingreso, salida: r.salida, propia: true }); } catch (e) { vivo = { estado: 'duda', detalle: String(e && e.message || e).slice(0, 80) }; }
   await env.DB.prepare('UPDATE reservas SET verificacion_vivo = ? WHERE id = ?').bind(`${vivo.estado}: ${vivo.detalle || ''}`.slice(0, 200), r.id).run();
   if (vivo.estado === 'ocupado') return conflictoPostPago(env, r, 'ocupado_en_calendario_importado');
-  if (vivo.estado !== 'libre') {
-    // Sin respuesta de un calendario: si la reserva se inició hace poco (ahí se consultó en vivo y estaba libre) se
-    // confirma con advertencia; si es vieja (p. ej. transferencia de días), no se confirma a ciegas.
-    if (Date.now() - Date.parse(r.creada) > 2 * 3600e3) return marcarExcepcion(env, r, 'disponibilidad_dudosa', `Seña acreditada, pero no se pudieron consultar los calendarios (${vivo.detalle}). No se confirmó: revisá Booking y Airbnb y confirmá desde el panel.`);
-  }
+  // Ocupación ambigua (p. ej. un cierre de Booking sin datos): no se confirma ni se devuelve nada solo; revisión urgente.
+  if (vivo.estado === 'ambiguo') return marcarExcepcion(env, r, 'ocupacion_ambigua', `🚨 URGENTE: seña acreditada, pero un calendario muestra esas fechas cerradas sin indicar si es una reserva (${vivo.detalle}). NO se confirmó ni se devolvió nada: revisá Booking/Airbnb y, desde el panel, confirmala o tocá «Hay conflicto».`);
+  // Calendario sin respuesta: no se confirma una estadía cuya disponibilidad no se pudo verificar. Revisión urgente.
+  if (vivo.estado !== 'libre') return marcarExcepcion(env, r, 'disponibilidad_no_verificada', `🚨 URGENTE: seña acreditada, pero no se pudo verificar la disponibilidad externa (${vivo.detalle}). NO se confirmó: revisá Booking y Airbnb y confirmala desde el panel (o «Hay conflicto»).`);
   return confirmar(env, r, 'automatica', vivo);
 }
 
@@ -416,7 +416,6 @@ export async function avisoConfirmada(env, r, vivo) {
     '',
     '⚠️ ACCIÓN NECESARIA: bloquear inmediatamente estas fechas en Booking y Airbnb.',
     'El huésped ya recibió su confirmación. No es necesario verificar el pago ni confirmar nuevamente la reserva.',
-    v.estado && v.estado !== 'libre' ? `ℹ️ Al confirmar no respondió algún calendario (${v.detalle}); se confirmó porque estaba libre al iniciar la reserva. Revisá al bloquear.` : null,
     v.reflejo ? 'ℹ️ Una plataforma ya mostraba estas fechas como bloqueo importado desde nuestra web (no es otra reserva).' : null,
     env.ENLACE_CALENDARIO_BOOKING ? `Booking: ${env.ENLACE_CALENDARIO_BOOKING}` : null,
     env.ENLACE_CALENDARIO_AIRBNB ? `Airbnb: ${env.ENLACE_CALENDARIO_AIRBNB}` : null
@@ -551,6 +550,7 @@ export async function apiAdminReservas(req, env, url, quien) {
       headers: { 'content-type': 'application/json', 'x-interno': env.INTERNO_SECRETO, 'x-interno-quien': quien } });
     return new Response(await r.text(), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', ...sinCache } });
   }
+  if (p.startsWith('/api/admin/bloqueos')) { const rb = await apiBloqueos(req, env, url, quien); if (rb) return rb; }
   if (p === '/api/admin/resumen' && req.method === 'GET') return json(await resumen(env), 200, sinCache);
   if (p === '/api/admin/reservas' && req.method === 'GET') return json(await listarReservas(env, url.searchParams.get('vista') || 'activas'), 200, sinCache);
   let m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})$/);
@@ -725,6 +725,7 @@ async function calendario(env, desde, meses) {
     poner(f, { tipo: prueba ? 'prueba' : (x.estado === 'confirmada' ? 'confirmada' : 'retenida'), numero: x.numero, estado: x.estado, nombre: x.nombre });
   }
   for (const b of casa.ocupadas || []) if (b && fechaValida(b.desde) && fechaValida(b.hasta)) for (const f of listaNoches(b.desde, b.hasta)) poner(f, { tipo: 'directa_manual' });
+  for (const b of await bloquesManuales(env)) for (const f of listaNoches(b.desde, b.hasta)) poner(f, { tipo: 'manual', fuente: b.origen, bloqueo: b.id });
   for (const b of (sync && sync.ocupadas) || []) if (fechaValida(b.desde) && fechaValida(b.hasta)) for (const f of listaNoches(b.desde, b.hasta)) poner(f, { tipo: 'externa', fuente: b.fuente || 'plataforma' });
   return { desde: ini, hasta: fin, dias, sincronizado: sync && sync.actualizado };
 }
