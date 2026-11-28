@@ -23,6 +23,7 @@ import {
 import { proveedorPara } from './disponibilidad.js';
 import { apiBloqueos, bloquesManuales } from './bloqueos.js';
 import { apiArrepentimientos } from './arrepentimiento.js';
+import { apiTarifas } from './tarifas.js';
 import { reservasPausadas, cambiarPausa, ejecutarDevolucion, devolverSiCorresponde, leerConfig, escribirConfig } from './operacion.js';
 
 const enc = new TextEncoder();
@@ -602,6 +603,7 @@ export async function apiAdminReservas(req, env, url, quien) {
     return new Response(await r.text(), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', ...sinCache } });
   }
   if (p === '/api/admin/prueba-productiva' && req.method === 'POST') return json(await crearPruebaProductiva(env, quien), 200, sinCache);
+  if (p.startsWith('/api/admin/tarifas')) { const rt = await apiTarifas(req, env, url, quien); if (rt) return rt; }
   if (p.startsWith('/api/admin/arrepentimientos')) { const ra = await apiArrepentimientos(req, env, url, quien); if (ra) return ra; }
   if (p.startsWith('/api/admin/bloqueos')) { const rb = await apiBloqueos(req, env, url, quien); if (rb) return rb; }
   if (p === '/api/admin/resumen' && req.method === 'GET') return json(await resumen(env), 200, sinCache);

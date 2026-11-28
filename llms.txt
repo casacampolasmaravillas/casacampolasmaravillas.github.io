@@ -10,15 +10,9 @@
 - Se admiten mascotas sin cargo. No se fuma dentro de la casa. No hay cunas ni camas supletorias.
 
 ## Precios (por noche, casa completa, en pesos argentinos)
-- Hasta 4 huéspedes: $200.000
-- 5 huéspedes: $209.000
-- 6 huéspedes: $217.000
-- 7 huéspedes: $226.000
-- 8 huéspedes: $234.000
-- 9 huéspedes: $243.000
-- 10 huéspedes: $251.000
-- 11 huéspedes: $260.000
-- No hay diferencia de precio por edad. No hay descuentos. Estadía mínima: 2 noches.
+- El precio por noche varía según la fecha (temporada, fines de semana y fechas especiales) y la cantidad de huéspedes. La web muestra el precio final total antes de reservar.
+- Temporada de reservas en línea: noches del 01/12/2026 al 31/03/2027.
+- No hay diferencia de precio por edad. Estadía mínima: 2 noches.
 
 ## Reserva y pago
 - Seña del 50 % por transferencia (alias gonzalobiassi1, titular Gonzalo Amir Biassi). El 50 % restante se paga al ingresar.

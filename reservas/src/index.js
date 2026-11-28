@@ -23,6 +23,7 @@
 import { PANEL_HTML } from './panel-html.js';
 import { recordarDevoluciones, reconciliarGestor, leerConfig, escribirConfig } from './operacion.js';
 import { bloquesManuales } from './bloqueos.js';
+import { cargarTarifas, validarVenta, cotizarDinamico, resumenPublico } from './tarifas.js';
 import { solicitarArrepentimiento, consultarArrepentimiento, recordarArrepentimientos } from './arrepentimiento.js';
 import { esRutaInternaMP, iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, enviarAyuda, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago, recordarBloqueos } from './automatico.js';
 
@@ -50,6 +51,7 @@ export default {
       const wg = url.pathname.match(/^\/api\/webhooks\/gestor\/([A-Za-z0-9_-]{1,100})$/);
       if (wg && req.method === 'POST') return await webhookGestor(req, env, wg[1]);
       if (url.pathname === '/api/ocupadas' && req.method === 'GET') return await ocupadasPublicas(env, cors);
+      if (url.pathname === '/api/tarifas' && req.method === 'GET') { const t = await cargarTarifas(env); return json(t ? { dinamicas: true, ...resumenPublico(t) } : { dinamicas: false }, 200, { ...cors, 'cache-control': 'public, max-age=60' }); }
       if (url.pathname === '/api/arrepentimiento' && req.method === 'POST') return await solicitarArrepentimiento(req, env, cors);
       if (url.pathname === '/api/arrepentimiento/consulta' && req.method === 'POST') return await consultarArrepentimiento(req, env, cors);
       if (url.pathname === '/api/pruebas/mp-produccion' && req.method === 'GET') return json(await diagnosticoProduccion(env), 200, { ...cors, 'cache-control': 'no-store' });
@@ -156,7 +158,10 @@ async function datosCasa(env) {
   const base = env.SITE_URL.replace(/\/$/, '');
   const r = await fetch(base + '/data/casa.json', { cf: { cacheTtl: 60, cacheEverything: true } });
   if (!r.ok) throw new Error('No se pudo leer casa.json: HTTP ' + r.status);
-  return r.json();
+  const casa = await r.json();
+  // Tarifas dinámicas del panel (D1). Si están apagadas, se usan las tarifas fijas de casa.json.
+  casa._tarifas = await cargarTarifas(env).catch(() => null);
+  return casa;
 }
 
 async function calendarioPublicado(env) {
@@ -195,11 +200,13 @@ function validarEstadia(body, casa) {
   if (!Number.isInteger(adultos) || adultos < 1) throw new ErrorUsuario('huespedes_invalidos', 'Tiene que haber al menos 1 adulto.');
   if (!Number.isInteger(menores) || menores < 0) throw new ErrorUsuario('huespedes_invalidos', 'Cantidad de menores inválida.');
   const huespedes = adultos + menores;
+  if (casa._tarifas) validarVenta(casa._tarifas, { ingreso, salida });
   if (huespedes > (casa.capacidad_maxima || 11)) throw new ErrorUsuario('capacidad', `La capacidad máxima es de ${casa.capacidad_maxima} huéspedes.`);
   return { ingreso, salida, adultos, menores, huespedes, noches };
 }
 
 function calcularPrecio(casa, e) {
+  if (casa._tarifas) { const c = cotizarDinamico(casa._tarifas, e); delete c._interno; return c; } // nunca se expone el neto ni la comisión
   const precio = precioPorNoche(casa, e.huespedes);
   if (precio == null) throw new ErrorUsuario('sin_tarifa', 'Consultá el precio por WhatsApp.');
   const total = precio * e.noches;

@@ -32,10 +32,10 @@ dialog{border:0;border-radius:12px;max-width:760px;width:94vw;padding:18px;box-s
 #login{max-width:420px}#login input{width:100%}
 </style></head><body>
 <header><b>Casa Campo Las Maravillas · Panel</b><small id="info">Cargando…</small></header>
-<nav id="tabs"><button data-t="resumen" class="on">Resumen</button><button data-t="reservas">Reservas</button><button data-t="calendario">Calendario</button><button data-t="solicitudes">Solicitudes</button><button data-t="sistema">Sistema</button></nav>
+<nav id="tabs"><button data-t="resumen" class="on">Resumen</button><button data-t="reservas">Reservas</button><button data-t="calendario">Calendario</button><button data-t="tarifas">Tarifas</button><button data-t="solicitudes">Solicitudes</button><button data-t="sistema">Sistema</button></nav>
 <main>
 <div id="login" hidden><p>Clave de administración (solo pruebas locales; en producción se entra con Cloudflare Access):</p><input id="clave" type="password" autocomplete="off"><button class="pri" id="entrar">Entrar</button></div>
-<section id="v-resumen"></section><section id="v-reservas" hidden></section><section id="v-calendario" hidden></section><section id="v-solicitudes" hidden></section><section id="v-sistema" hidden></section>
+<section id="v-resumen"></section><section id="v-reservas" hidden></section><section id="v-calendario" hidden></section><section id="v-tarifas" hidden></section><section id="v-solicitudes" hidden></section><section id="v-sistema" hidden></section>
 </main>
 <dialog id="dlg"><div id="dlg-c"></div><button id="dlg-x">Cerrar</button></dialog>
 <script>
@@ -199,7 +199,73 @@ async function verSolicitudes() {
     '<div class="m">' + esc(s.nombre) + ' · ' + esc(s.telefono) + (s.email ? ' · ' + esc(s.email) : '') + (s.retencion_vence ? ' · retenida hasta ' + fh(s.retencion_vence) : '') + '</div>' + (s.observaciones ? '<div class="m">Nota: ' + esc(s.observaciones) + '</div>' : '') +
     (['nueva', 'vencida'].includes(s.estado) ? '<button data-sa="revisar">Revisar disponibilidad</button><button class="pri" data-sa="aprobar">Aprobar y retener fechas</button>' : '') + (['nueva', 'aprobada', 'vencida'].includes(s.estado) ? '<button class="no" data-sa="rechazar">Rechazar</button>' : '') + '<p class="msg"></p></div>'; }).join('') || '<p class="vacio">No hay solicitudes.</p>');
 }
-var VISTAS = { resumen: verResumen, reservas: verReservas, calendario: verCalendario, solicitudes: verSolicitudes, sistema: verResumen };
+var TF = null;
+function setRuta(o, ruta, v) { var k = ruta.split('.'); for (var i = 0; i < k.length - 1; i++) { if (o[k[i]] == null || typeof o[k[i]] !== 'object') o[k[i]] = {}; o = o[k[i]]; } o[k[k.length - 1]] = v; }
+function getRuta(o, ruta) { return ruta.split('.').reduce(function (a, k) { return a == null ? a : a[k]; }, o); }
+function inp(ruta, tipo, ancho) { var v = getRuta(TF, ruta); if (tipo === 'checkbox') return '<input type="checkbox" data-tf="' + ruta + '"' + (v ? ' checked' : '') + '>'; return '<input type="' + (tipo || 'text') + '" data-tf="' + ruta + '" data-num="' + (tipo === 'number' ? 1 : 0) + '" value="' + esc(v == null ? '' : v) + '" style="width:' + (ancho || 110) + 'px">'; }
+async function verTarifas() {
+  var d = await api('/api/admin/tarifas'); TF = d.tarifas; pintarTarifas(d);
+}
+function pintarTarifas(d) {
+  var h = '<h2>Tarifas</h2><p class="m">Los importes son el <b>ingreso neto objetivo por noche</b> (mínimo = hasta 4 huéspedes; máximo = 11; de 5 a 10 se calcula en proporción). El precio que ve el huésped suma el costo estimado de Mercado Pago sobre la seña y se redondea hacia arriba. Prioridad: noche manual &gt; fecha especial &gt; fin de semana (vie y sáb) &gt; base. Guardar nunca cambia reservas existentes.' + (d && !d.activas_en_web ? ' <b>Atención: las tarifas dinámicas están apagadas en la web.</b>' : '') + '</p>';
+  h += '<div class="blq"><h3>General</h3><div class="fila2"><div><label>Venta desde (primera noche)</label>' + inp('venta.desde', 'date', 150) + '</div><div><label>Última salida posible</label>' + inp('venta.hasta', 'date', 150) + '</div></div>' +
+    '<div class="fila2"><div><label>Estadía mínima (noches)</label>' + inp('min_noches', 'number', 80) + '</div><div><label>Redondeo ($)</label>' + inp('redondeo', 'number', 90) + '</div></div>' +
+    '<div class="fila2"><div><label>Comisión Mercado Pago (%)</label>' + inp('comision.pct', 'number', 80) + '</div><div><label>IVA sobre la comisión (%)</label>' + inp('comision.iva', 'number', 80) + '</div></div>' +
+    '<label>Seña (%)</label>' + inp('comision.sena_pct', 'number', 80) + '</div>';
+  h += '<h3>Temporadas y fechas especiales</h3><div style="overflow-x:auto"><table><tr><th>Nombre</th><th>Desde (noche)</th><th>Hasta (noche)</th><th>Mín. (≤4)</th><th>Máx. (11)</th><th>Vie/sáb mín.</th><th>Vie/sáb máx.</th><th>Fija (toda la casa)</th><th>Especial</th><th>Estadía mín.</th><th></th></tr>' +
+    (TF.temporadas || []).map(function (s, i) { var b = 'temporadas.' + i + '.'; return '<tr><td>' + inp(b + 'nombre', 'text', 170) + '</td><td>' + inp(b + 'desde', 'date', 140) + '</td><td>' + inp(b + 'hasta', 'date', 140) + '</td><td>' + inp(b + 'min', 'number') + '</td><td>' + inp(b + 'max', 'number') + '</td><td>' + inp(b + 'finde.min', 'number') + '</td><td>' + inp(b + 'finde.max', 'number') + '</td><td>' + inp(b + 'fija', 'number') + '</td><td>' + inp(b + 'especial', 'checkbox') + '</td><td>' + inp(b + 'min_noches', 'number', 60) + '</td><td><button data-tfa="quitar-temp" data-i="' + i + '">Quitar</button></td></tr>'; }).join('') +
+    '</table></div><button data-tfa="agregar-temp">Agregar temporada</button>';
+  var noches = Object.keys(TF.noches || {}).sort();
+  h += '<h3>Precio de noches específicas (manda sobre todo lo demás)</h3>' + (noches.length ? '<table><tr><th>Noche</th><th>Mín. (≤4)</th><th>Máx. (11)</th><th>Fija</th><th></th></tr>' + noches.map(function (f) { var b = 'noches.' + f + '.'; return '<tr><td>' + f + '</td><td>' + inp(b + 'min', 'number') + '</td><td>' + inp(b + 'max', 'number') + '</td><td>' + inp(b + 'fija', 'number') + '</td><td><button data-tfa="quitar-noche" data-f="' + f + '">Quitar</button></td></tr>'; }).join('') + '</table>' : '<p class="vacio">Ninguna.</p>') +
+    '<p><input type="date" id="tf-nueva-noche"> <button data-tfa="agregar-noche">Agregar noche</button></p>';
+  var dd = TF.descuento_directo || (TF.descuento_directo = { activo: false, pct: 15, referencias: [] });
+  h += '<h3>Precio directo frente a Booking/Airbnb (opcional)</h3><p class="m">Solo con una tarifa de referencia REAL y verificada. Nunca en fechas especiales y nunca por debajo del mínimo neto + comisión. Sin referencia, la web muestra el precio directo sin anunciar descuentos.</p>' +
+    '<p><label>' + inp('descuento_directo.activo', 'checkbox') + ' Activado</label> · hasta ' + inp('descuento_directo.pct', 'number', 60) + ' % menos que la referencia</p>' +
+    ((dd.referencias || []).length ? '<table><tr><th>Desde</th><th>Hasta</th><th>Plataforma</th><th>Precio 4 h.</th><th>Precio 11 h.</th><th>Verificada el</th><th></th></tr>' + dd.referencias.map(function (r, i) { var b = 'descuento_directo.referencias.' + i + '.'; return '<tr><td>' + inp(b + 'desde', 'date', 140) + '</td><td>' + inp(b + 'hasta', 'date', 140) + '</td><td>' + inp(b + 'plataforma', 'text', 90) + '</td><td>' + inp(b + 'precio_4', 'number') + '</td><td>' + inp(b + 'precio_11', 'number') + '</td><td>' + inp(b + 'verificada', 'date', 140) + '</td><td><button data-tfa="quitar-ref" data-i="' + i + '">Quitar</button></td></tr>'; }).join('') + '</table>' : '') +
+    '<button data-tfa="agregar-ref">Agregar referencia</button>';
+  h += '<div class="blq"><h3>Simular presupuesto</h3><div class="fila2"><div><label>Ingreso</label><input type="date" id="sim-in"></div><div><label>Salida</label><input type="date" id="sim-out"></div></div><label>Huéspedes</label><select id="sim-h">' + [1,2,3,4,5,6,7,8,9,10,11].map(function (n) { return '<option' + (n === 4 ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select><button class="grande" data-tfa="simular">Simular con los valores de esta pantalla</button><div id="sim-res"></div></div>';
+  h += '<button class="pri grande" data-tfa="guardar">Guardar tarifas</button> <span class="m" id="tf-msg"></span>';
+  if (d && d.historial) h += '<h3>Historial de cambios</h3>' + (d.historial.length ? d.historial.map(function (x) { return '<div class="ev">#' + x.id + ' · ' + fh(x.fecha) + ' · ' + esc(x.por || '') + (x.nota ? ' · ' + esc(x.nota) : '') + '</div>'; }).join('') : '<p class="vacio">Todavía no se guardaron cambios (se usan las tarifas iniciales de la temporada).</p>');
+  $('#v-tarifas').innerHTML = h; TF._hist = d && d.historial; TF._activas = d && d.activas_en_web;
+}
+document.addEventListener('change', function (e) {
+  var x = e.target.closest('[data-tf]'); if (!x || !TF) return;
+  var v = x.type === 'checkbox' ? x.checked : x.value.trim();
+  if (x.dataset.num === '1') v = v === '' ? null : Number(v);
+  if (v === '') v = null;
+  setRuta(TF, x.dataset.tf, v);
+});
+function limpioTF() {
+  var t = JSON.parse(JSON.stringify(TF)); delete t._hist; delete t._activas;
+  (t.temporadas || []).forEach(function (s) { if (s.finde && !s.finde.min && !s.finde.max) s.finde = null; if (s.fija) { s.min = null; s.max = null; } });
+  Object.keys(t.noches || {}).forEach(function (f) { var n = t.noches[f]; if (n.fija) { delete n.min; delete n.max; } });
+  return t;
+}
+document.addEventListener('click', async function (e) {
+  var b = e.target.closest('button[data-tfa]'); if (!b || !TF) return;
+  var a = b.dataset.tfa, ctx = { activas_en_web: TF._activas, historial: TF._hist };
+  try {
+    if (a === 'agregar-temp') { TF.temporadas.push({ nombre: 'Nueva temporada', desde: TF.venta.desde, hasta: TF.venta.desde, min: 150000, max: 200000 }); return pintarTarifas(ctx); }
+    if (a === 'quitar-temp') { if (!confirm('¿Quitar esta temporada?')) return; TF.temporadas.splice(Number(b.dataset.i), 1); return pintarTarifas(ctx); }
+    if (a === 'agregar-noche') { var f = $('#tf-nueva-noche').value; if (!f) return alert('Elegí la noche.'); TF.noches = TF.noches || {}; TF.noches[f] = { min: 150000, max: 200000 }; return pintarTarifas(ctx); }
+    if (a === 'quitar-noche') { delete TF.noches[b.dataset.f]; return pintarTarifas(ctx); }
+    if (a === 'agregar-ref') { TF.descuento_directo.referencias.push({ desde: TF.venta.desde, hasta: TF.venta.desde, plataforma: 'Booking', precio_4: null, precio_11: null, verificada: null }); return pintarTarifas(ctx); }
+    if (a === 'quitar-ref') { TF.descuento_directo.referencias.splice(Number(b.dataset.i), 1); return pintarTarifas(ctx); }
+    if (a === 'simular') {
+      var r = await post('/api/admin/tarifas/simular', { tarifas: limpioTF(), ingreso: $('#sim-in').value, salida: $('#sim-out').value, huespedes: Number($('#sim-h').value) });
+      $('#sim-res').innerHTML = (r.aviso ? '<p class="msg">' + esc(r.aviso) + '</p>' : '') + '<table><tr><th>Noche</th><th>Regla</th><th>Neto</th><th>Precio público</th></tr>' + r.detalle.map(function (x) { return '<tr><td>' + f2(x.fecha) + '</td><td>' + esc(x.temporada) + ' · ' + esc(x.regla.replace(/_/g, ' ')) + (x.descuento ? ' · ref. ' + esc(x.descuento.plataforma) : '') + '</td><td>' + p(x.neto) + '</td><td>' + p(x.publico) + '</td></tr>'; }).join('') + '</table>' +
+        '<p><b>Total para el huésped: ' + p(r.total) + '</b> · seña ' + p(r.sena) + ' · saldo al ingresar ' + p(r.saldo) + '</p><p class="m">Neto objetivo ' + p(r.neto_total) + ' · comisión estimada de Mercado Pago sobre la seña ' + p(r.comision_estimada) + ' (pueden existir retenciones adicionales)' + (r.descuento_directo ? ' · precio directo ' + r.descuento_directo.pct + ' % menos que ' + esc(r.descuento_directo.plataforma) : '') + '</p>';
+      return;
+    }
+    if (a === 'guardar') {
+      var nota = prompt('Nota del cambio (opcional, queda en el historial):'); if (nota === null) return;
+      var g = await post('/api/admin/tarifas', { tarifas: limpioTF(), nota: nota }); $('#tf-msg').textContent = '✓ ' + g.mensaje; return verTarifas();
+    }
+  } catch (err) { alert(err.message); }
+});
+var f2 = function (s) { return s ? s.slice(8, 10) + '/' + s.slice(5, 7) : ''; };
+
+var VISTAS = { resumen: verResumen, reservas: verReservas, calendario: verCalendario, tarifas: verTarifas, solicitudes: verSolicitudes, sistema: verResumen };
 var actual = 'resumen';
 function mostrar(t) { actual = t; document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === t); }); Object.keys(VISTAS).forEach(function (k) { $('#v-' + k).hidden = k !== t; }); return VISTAS[t]().catch(function (e) { $('#v-' + t).innerHTML = '<p class="msg">' + esc(e.message) + '</p>'; }); }
 $('#tabs').onclick = function (e) { var b = e.target.closest('button[data-t]'); if (b) mostrar(b.dataset.t); };

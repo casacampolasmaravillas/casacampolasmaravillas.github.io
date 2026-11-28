@@ -14,7 +14,7 @@ const v = o => Object.entries(o).flatMap(([k, x]) => ['--var', `${k}:${x}`]);
 
 // Servicios simulados: los usan los dos Workers.
 const SIM = 'http://127.0.0.1:8790';
-const COMUNES = { MP_API_BASE: SIM, ORDEN_MIN_SEGUNDOS: 3, MP_GRACIA_SEG: 0, RECHAZO_GRACIA_SEG: 4, TURNSTILE_API_BASE: SIM, TURNSTILE_HOSTNAMES: 'localhost', TELEGRAM_API_BASE: SIM };
+const COMUNES = { TARIFAS_DINAMICAS: 'false', MP_API_BASE: SIM, ORDEN_MIN_SEGUNDOS: 3, MP_GRACIA_SEG: 0, RECHAZO_GRACIA_SEG: 4, TURNSTILE_API_BASE: SIM, TURNSTILE_HOSTNAMES: 'localhost', TELEGRAM_API_BASE: SIM };
 const SMOOBU = { PROVEEDOR_DISPONIBILIDAD: 'smoobu', SMOOBU_API_BASE: SIM, SMOOBU_API_KEY: 'clave-smoobu-simulada', SMOOBU_API_SECRET: 'secreto-smoobu-simulado-0123456789',
   SMOOBU_APARTAMENTO_ID: 501, SMOOBU_WEBHOOK_TOKEN: 'token-webhook-gestor-simulado-0123456789abcdef', GESTOR_RECONCILIAR_CADA_MIN: 1, MODELO_CALENDARIO: 'gestor' };
 const baterias = [
@@ -22,6 +22,7 @@ const baterias = [
   ['pagos', 'pruebas/pruebas-pagos.mjs', { CONFIRMACION_AUTOMATICA_PRUEBAS: 'false' }],
   ['solicitudes', 'pruebas/pruebas-solicitudes.mjs', { SOLICITUDES_HABILITADAS: 'true' }],
   ['reservas', 'pruebas/pruebas.mjs', {}],
+  ['tarifas', 'pruebas/pruebas-tarifas.mjs', { TARIFAS_DINAMICAS: 'true' }],
   ['auto-produccion', 'pruebas/pruebas-automaticas.mjs', {}, 'produccion'],
   ['auto-ical', 'pruebas/pruebas-automaticas.mjs', { PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true', ANTICIPACION_MINIMA_HORAS: 72, PRUEBA_REAL_HABILITADA: 'true', PRUEBA_REAL_MONTO: 100, MP_ACCESS_TOKEN_PROD: 'APP_USR-simulado-0123456789abcdef0123456789abcdef-1', MP_WEBHOOK_SECRET_PROD: 'secreto-webhook-produccion-simulado-0123456789' }, 'ical'],
   ['auto-smoobu', 'pruebas/pruebas-automaticas.mjs', { ...SMOOBU, SMOOBU_BLOQUEO_VERIFICADO: 'true', PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true' }, 'smoobu'],
