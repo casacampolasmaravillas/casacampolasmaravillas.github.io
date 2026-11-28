@@ -8,7 +8,7 @@ preview_urls = false
 
 # Vence los bloqueos temporales cada 5 minutos (en local se prueba con /__scheduled).
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *"]
 
 # Límite gratuito de consultas por persona (por IP), incluido en el plan gratuito de Workers.
 # Cotizar: 20 por minuto. Bloqueos (cerrado al público por ahora): 5 por minuto.

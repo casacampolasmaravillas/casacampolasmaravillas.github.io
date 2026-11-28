@@ -262,7 +262,16 @@
     if (!data.disponible) {
       el.className = 'quote__srv quote__srv--no';
       el.textContent = 'Esas fechas no están disponibles. Elegí otras fechas o consultanos por WhatsApp.';
-      btn.disabled = true; return;
+      btn.disabled = true;
+      if (modoWeb() === 'instantanea') {
+        const clave = claveSrv();
+        reservaEnCurso().then(enc => {
+          if (!enc || clave !== claveSrv() || !$('#quote-srv')) return;
+          const e2 = $('#quote-srv'); e2.className = 'quote__srv';
+          e2.innerHTML = `Ya tenés una reserva sin pagar para estas fechas (N° ${enc.numero}). <a href="reserva.html#t=${encodeURIComponent(enc.acceso)}">Continuar con el pago o liberarla</a>.`;
+        });
+      }
+      return;
     }
     const n = nightsBetween(st.in, st.out), p = pricePerNight(guests());
     if (p == null || data.total !== p * n) $('#quote-filas') && ($('#quote-filas').innerHTML = filas(data.precio_noche, n, data.total, data.sena, data.saldo));
@@ -384,6 +393,23 @@
   /* ---------- RESERVA INSTANTÁNEA ----------
      Retiene las fechas en el servidor y lleva al huésped a su enlace privado (reserva.html), donde paga la seña,
      sigue el estado y, al confirmarse, ve el comprobante. */
+  // ¿Este navegador ya tiene una reserva SIN PAGAR para estas mismas fechas? (p. ej. un pago que falló hace un rato)
+  // En ese caso se ofrece continuarla, en lugar de chocar contra la propia retención.
+  async function reservaEnCurso() {
+    if (!st.in || !st.out || !CASA || !CASA.api_reservas) return null;
+    let m = {}; try { m = JSON.parse(localStorage.getItem('cc_reservas') || '{}'); } catch { }
+    const pref = 'CC-' + st.in.slice(2, 4) + st.in.slice(5, 7) + st.in.slice(8, 10) + '-';
+    for (const [numero, acceso] of Object.entries(m)) {
+      if (!numero.startsWith(pref)) continue;
+      try {
+        const r = await fetch(CASA.api_reservas.replace(/\/$/, '') + '/api/mi-reserva', { headers: { 'x-acceso': acceso }, cache: 'no-store' });
+        if (!r.ok) continue;
+        const v = await r.json();
+        if (v.salida === st.out && ['bloqueo', 'pendiente_pago', 'pago_en_proceso'].includes(v.estado)) return { numero, acceso, estado: v.estado };
+      } catch { }
+    }
+    return null;
+  }
   const guardarReserva = (numero, acceso) => { try { const m = JSON.parse(localStorage.getItem('cc_reservas') || '{}'); m[numero] = acceso; localStorage.setItem('cc_reservas', JSON.stringify(m)); } catch { } };
   let idemClave = null, idemDatos = null;
   async function reservarAhora(f, datos) {
@@ -417,7 +443,12 @@
     // El token de Turnstile es de un solo uso: se renueva el desafío y el botón espera la nueva verificación. Los datos quedan.
     delete boton.dataset.enviando; reintentarTurnstile(); actualizarFormulario();
     if (status !== 0) idemDatos = null; // respuesta definitiva: el próximo intento es una reserva nueva
-    if (status === 409) { SRV = null; err.textContent = (d && d.mensaje) || 'Esas fechas ya no están disponibles. Elegí otras fechas.'; return; }
+    if (status === 409) {
+      SRV = null; err.textContent = (d && d.mensaje) || 'Esas fechas ya no están disponibles. Elegí otras fechas.';
+      const enc = await reservaEnCurso();
+      if (enc) err.innerHTML = `Ya tenés una reserva sin pagar para estas fechas (N° ${enc.numero}). <a href="reserva.html#t=${encodeURIComponent(enc.acceso)}">Continuar con el pago o liberarla</a>.`;
+      return;
+    }
     err.textContent = status === 0
       ? (falla === 'tiempo' ? 'El servidor tardó demasiado en responder. Probá de nuevo en un momento: si la reserva se había creado, no se duplica.'
         : falla === 'armado' ? 'Tu navegador no pudo enviar la reserva (dato con caracteres inválidos). Recargá la página e intentá de nuevo.'

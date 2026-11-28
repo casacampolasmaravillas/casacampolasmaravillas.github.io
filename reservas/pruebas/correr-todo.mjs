@@ -14,11 +14,12 @@ const v = o => Object.entries(o).flatMap(([k, x]) => ['--var', `${k}:${x}`]);
 
 // Servicios simulados: los usan los dos Workers.
 const SIM = 'http://127.0.0.1:8790';
-const COMUNES = { MP_API_BASE: SIM, ORDEN_MIN_SEGUNDOS: 3, MP_GRACIA_SEG: 0, TURNSTILE_API_BASE: SIM, TURNSTILE_HOSTNAMES: 'localhost', TELEGRAM_API_BASE: SIM };
+const COMUNES = { MP_API_BASE: SIM, ORDEN_MIN_SEGUNDOS: 3, MP_GRACIA_SEG: 0, RECHAZO_GRACIA_SEG: 4, TURNSTILE_API_BASE: SIM, TURNSTILE_HOSTNAMES: 'localhost', TELEGRAM_API_BASE: SIM };
 const SMOOBU = { PROVEEDOR_DISPONIBILIDAD: 'smoobu', SMOOBU_API_BASE: SIM, SMOOBU_API_KEY: 'clave-smoobu-simulada', SMOOBU_API_SECRET: 'secreto-smoobu-simulado-0123456789',
   SMOOBU_APARTAMENTO_ID: 501, SMOOBU_WEBHOOK_TOKEN: 'token-webhook-gestor-simulado-0123456789abcdef' };
 const baterias = [
-  ['pagos', 'pruebas/pruebas-pagos.mjs', {}],
+  // La batería de pagos prueba el procesamiento de Mercado Pago en sí: sin confirmación automática (se prueba aparte).
+  ['pagos', 'pruebas/pruebas-pagos.mjs', { CONFIRMACION_AUTOMATICA_PRUEBAS: 'false' }],
   ['solicitudes', 'pruebas/pruebas-solicitudes.mjs', { SOLICITUDES_HABILITADAS: 'true' }],
   ['reservas', 'pruebas/pruebas.mjs', {}],
   ['auto-produccion', 'pruebas/pruebas-automaticas.mjs', {}, 'produccion'],

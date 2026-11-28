@@ -14,12 +14,16 @@
   function leerAcceso() {
     const h = new URLSearchParams(location.hash.slice(1)).get('t');
     if (h) return h;
+    // Vuelta desde Mercado Pago: el enlace privado viene como "a=…" (sirve aunque el pago se haya hecho en otro navegador).
+    const a = params.get('a');
+    if (a) return a;
     const n = params.get('n');
     try { const m = JSON.parse(localStorage.getItem('cc_reservas') || '{}'); if (n && m[n]) return m[n]; } catch { }
     return null;
   }
   const acceso = leerAcceso();
-  if (acceso && !location.hash) history.replaceState(null, '', location.pathname + location.search + '#t=' + encodeURIComponent(acceso));
+  // El enlace nunca queda en la dirección visible ni en el historial: se pasa al fragmento (#), que no se envía a ningún servidor.
+  if (acceso) { params.delete('a'); history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + '#t=' + encodeURIComponent(acceso)); }
 
   let API = null, WA = '5492664546558', sondeos = 0;
   const llamar = (ruta, metodo = 'GET') => fetch(API + ruta, { method: metodo, headers: { 'x-acceso': acceso, ...(metodo === 'POST' ? { 'content-type': 'application/json' } : {}) }, body: metodo === 'POST' ? '{}' : undefined })
@@ -46,12 +50,13 @@
     }[v.estado] || (v.medio_pago === 'transferencia' ? 'Transferí la seña para completar tu reserva' : 'Completá el pago de la seña');
     let acciones = '';
     if (v.pago) {
-      acciones += v.pago.rechazado ? '<p class="res__aviso">Tu pago no se aprobó. Podés intentar de nuevo con otra tarjeta o medio de pago.</p>' : '';
+      acciones += v.pago.rechazado ? '<p class="res__aviso">Tu pago no se aprobó. Podés intentar de nuevo con otra tarjeta o medio de pago en los próximos minutos; si no, las fechas se liberan solas.</p>' : '';
       acciones += v.pago.checkout_url
         ? `<a class="btn btn--block res__pagar" href="${esc(v.pago.checkout_url)}" rel="noopener noreferrer">Pagar la seña de ${money(v.sena)} con Mercado Pago</a>`
         : `<button type="button" class="btn btn--block" id="generar">Pagar la seña de ${money(v.sena)} con Mercado Pago</button>`;
     }
     if (v.vence_en) acciones += `<p class="res__vence">Tus fechas están retenidas hasta el <b>${hora(v.vence_en)}</b>. Si la seña no se acredita en ese plazo, se liberan.</p>`;
+    if (v.puede_liberar) acciones += '<button type="button" class="link" id="liberar">No voy a pagar ahora: liberar las fechas</button>';
     if (v.transferencia) {
       const msg = `Hola! Envío el comprobante de la seña de la reserva ${v.numero} (${money(v.transferencia.monto)}).`;
       acciones += `<div class="pay"><h4>Transferí la seña de ${money(v.transferencia.monto)}</h4>
@@ -114,6 +119,13 @@
     const ca = $('#copiar-alias'); if (ca) ca.onclick = () => copiar(v.transferencia.alias, ca, '¡Copiado!');
     const ce = $('#copiar-enlace'); if (ce) ce.onclick = () => copiar(location.href, ce, '¡Enlace copiado!');
     const im = $('#imprimir'); if (im) im.onclick = () => window.print();
+    const lb = $('#liberar');
+    if (lb) lb.onclick = async () => {
+      if (!confirm('¿Liberar las fechas? La reserva queda sin efecto y otra persona podrá reservarlas.')) return;
+      lb.disabled = true; lb.textContent = 'Liberando…';
+      const r = await llamar('/api/mi-reserva/cancelar', 'POST');
+      if (r.status === 200) render(r.d); else { lb.disabled = false; lb.textContent = 'No voy a pagar ahora: liberar las fechas'; alert(r.d.mensaje || 'No se pudo liberar. Probá de nuevo.'); }
+    };
 
     // Se actualiza solo mientras hay algo en curso (al volver de Mercado Pago, pago en proceso o verificación).
     const enCurso = v.estado === 'pago_en_proceso' || (v.estado === 'pago_verificado' && !v.en_revision) || (params.get('pago') && ['bloqueo', 'pendiente_pago'].includes(v.estado));

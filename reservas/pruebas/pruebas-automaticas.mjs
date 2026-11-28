@@ -90,6 +90,53 @@ if (ESC === 'produccion') {
   ok(tres.every(x => x.status === 200 || x.status === 201) && new Set(tres.map(x => x.numero)).size === 1, `misma reserva enviada 3 veces a la vez: una sola reserva (${tres.map(x => x.status).join(', ')})`);
   const otras = await Promise.all([1, 2, 3].map(() => reservar(G)));
   ok(otras.every(x => x.status === 409), '3 personas distintas por las mismas fechas ya retenidas: todas 409');
+
+  console.log('\n2) Pruebas obligatorias: liberación de fechas y reintentos');
+  // a) Vuelta desde Mercado Pago con el enlace privado (aunque se pague en otro navegador o en incógnito)
+  F = fechas(3); r = await reservar(F);
+  const idOrdenR = (await det(r.numero)).mp_order_id;
+  const ordenR = (await mpResumen()).ordenes.find(o => o.id === idOrdenR);
+  const aVuelta = new URL(ordenR.success_url).searchParams.get('a');
+  ok(aVuelta === r.acceso && /reserva\.html\?n=CC-/.test(ordenR.success_url), 'la vuelta desde Mercado Pago lleva el número y el enlace privado (sirve en otra ventana o navegador)');
+  ok((await mi(aVuelta)).numero === r.numero, 'con ese enlace, reserva.html recupera la reserva');
+  // b) Pago rechazado → retención acortada → fechas disponibles otra vez
+  d = await pagar(r.numero, RECHAZADO);
+  const restan = (Date.parse(d.vence_en) - Date.now()) / 1000;
+  ok(d.estado === 'pendiente_pago' && restan <= 5, `rechazado: la retención se acorta a ${Math.max(0, Math.round(restan))} s (en producción, 5 min para reintentar con otra tarjeta)`);
+  await esperar(5500); await cron(); d = await det(r.numero);
+  ok(d.estado === 'vencida' && d.noches_retenidas === 0, 'si no reintenta: orden cancelada en Mercado Pago y noches liberadas');
+  ok((await cotizar(F, true)).disponible === true, 'las fechas quedan disponibles nuevamente');
+  let r2 = await reservar(F); ok(r2.status === 201 && r2.numero !== r.numero, 'segundo intento sobre las fechas liberadas: reserva nueva sin problema');
+  d = await pagar(r2.numero, APROBADO);
+  ok(d.estado === 'confirmada' && (await mi(r2.acceso)).confirmacion, 'y con APRO se confirma automáticamente, con comprobante');
+  // c) Pago pendiente → respeta la retención y la libera al vencer
+  F = fechas(3); r = await reservar(F, { venceSeg: 8 });
+  const venceIni = (await det(r.numero)).vence_en;
+  d = await pagar(r.numero, PENDIENTE);
+  ok(d.estado === 'pago_en_proceso' && d.vence_en === venceIni && d.noches_retenidas === d.noches, 'pendiente: retención temporal sin extensiones');
+  ok((await reservar(F)).status === 409, 'mientras está pendiente, nadie más puede tomar esas fechas');
+  await esperar(8500); await cron(); d = await det(r.numero);
+  ok(d.estado === 'vencida' && d.noches_retenidas === 0 && !(await mi(r.acceso)).confirmacion, 'al vencer con el pago pendiente: fechas liberadas y NUNCA «confirmada» sin pago aprobado');
+  ok((await cotizar(F, true)).disponible === true, 'las fechas vuelven a estar disponibles');
+  // d) Error técnico: falla la creación de la orden en Mercado Pago → no queda un bloqueo permanente
+  await fetch(MP + '/__control/config', { method: 'POST', body: JSON.stringify({ fallarOrdenes: 1 }) });
+  F = fechas(3); r = await reservar(F, { venceSeg: 6 });
+  ok(r.status === 201 && r.pago && r.pago.generar === true, 'sin orden de pago por un error técnico: el huésped ve «Pagar» para reintentar');
+  await esperar(6500); await cron(); d = await det(r.numero);
+  ok(d.estado === 'vencida' && d.noches_retenidas === 0, 'error técnico: la retención vence sola, sin bloqueo permanente');
+  // e) El huésped libera sus fechas desde el enlace privado
+  F = fechas(3); r = await reservar(F);
+  let lib = await fetch(BASE + '/api/mi-reserva/cancelar', { method: 'POST', headers: { 'x-acceso': r.acceso } }); let lv = await lib.json();
+  d = await det(r.numero);
+  ok(lib.status === 200 && lv.estado === 'cancelada' && d.noches_retenidas === 0, '«Liberar las fechas»: reserva sin efecto y noches libres al instante');
+  ok((await mpResumen()).ordenes.find(o => o.id === d.mp_order_id).status === 'canceled', 'la orden de Mercado Pago quedó cancelada (no se puede pagar después)');
+  ok((await reservar(F)).status === 201, 'las fechas liberadas se pueden reservar de nuevo');
+  r = await reservar(fechas(3)); await pagar(r.numero, APROBADO);
+  lib = await fetch(BASE + '/api/mi-reserva/cancelar', { method: 'POST', headers: { 'x-acceso': r.acceso } });
+  ok(lib.status === 409, 'una reserva con seña acreditada no se puede liberar desde el enlace');
+  // f) Nada de esto toca los calendarios reales
+  ok(!enIcs(await ics(), F), 'ninguna reserva de prueba aparece en los calendarios que importan Booking y Airbnb');
+  ok((await cotizar(F, false)).disponible === true, 'para el público, las fechas de prueba nunca figuran ocupadas');
 }
 
 if (ESC === 'ical') {

@@ -141,7 +141,7 @@ export async function iniciarReserva(req, env, ctx, cors) {
   // d) Pago. Mercado Pago sigue en modo prueba (doble traba). Si falla, la retención sigue y el huésped reintenta.
   r = await fila(env, id);
   if (medio === 'mercadopago') {
-    try { await exigirModoPrueba(env); await generarOrden(env, id); console.log('reserva: orden de Mercado Pago (prueba) creada', numero); }
+    try { await exigirModoPrueba(env); await generarOrden(env, id, acceso); console.log('reserva: orden de Mercado Pago (prueba) creada', numero); }
     catch (err) {
       console.warn('reserva: orden de Mercado Pago NO generada', numero, err && err.codigo || '', String(err && err.message || err).slice(0, 160));
       await evento(env, id, 'orden_no_generada', { error: String(err && err.message || err).slice(0, 200) }).run();
@@ -212,7 +212,26 @@ export async function pagarMiReserva(req, env, cors) {
   if (!r) return json({ error: 'no_encontrado' }, 404, cors);
   if (r.medio_pago !== 'mercadopago' || !['bloqueo', 'pendiente_pago'].includes(r.estado)) throw new ErrorUsuario('estado_invalido', 'Esta reserva no admite un pago ahora.', 409);
   if (!(Date.parse(r.vence_en) > Date.now())) throw new ErrorUsuario('vencida', 'El plazo para pagar venció. Volvé a elegir las fechas.', 409);
-  if (r.estado === 'bloqueo') { await exigirModoPrueba(env); await generarOrden(env, r.id); }
+  if (r.estado === 'bloqueo') { await exigirModoPrueba(env); await generarOrden(env, r.id, await tokenAcceso(env, r.id)); }
+  return json(await vistaHuesped(env, await fila(env, r.id)), 200, cors);
+}
+
+// El huésped puede liberar SUS fechas si todavía no pagó (por ejemplo, tras un rechazo o si cambió de planes).
+// Nunca con un pago acreditado o en proceso: antes se consulta el estado real de la orden en Mercado Pago.
+export async function cancelarMiReserva(req, env, cors) {
+  const r = await reservaPorAcceso(req, env);
+  if (!r) return json({ error: 'no_encontrado' }, 404, cors);
+  if (!['bloqueo', 'pendiente_pago'].includes(r.estado)) throw new ErrorUsuario('estado_invalido', 'Esta reserva ya no se puede liberar desde acá.', 409);
+  if (r.mp_order_id && r.mp_order_id !== 'creando') {
+    const o = await mpFetch(env, `/v1/orders/${encodeURIComponent(r.mp_order_id)}`);
+    const st = o.data && o.data.status, pagos = (o.data && o.data.transactions && o.data.transactions.payments) || [];
+    if (!o.ok || st === 'processed' || st === 'processing' || pagos.some(p => p.status === 'processing' || p.status === 'processed')) {
+      throw new ErrorUsuario('pago_en_curso', 'Hay un pago en curso o acreditado: no se pueden liberar las fechas. Esperá unos minutos.', 409);
+    }
+    const c = await mpFetch(env, `/v1/orders/${encodeURIComponent(r.mp_order_id)}/cancel`, { method: 'POST', idempotencia: `cancelar-${r.mp_order_id}` });
+    if (!c.ok && c.status !== 409) throw new ErrorUsuario('mp_error', 'No pudimos cancelar el pago pendiente. Probá de nuevo en un momento.', 502);
+  }
+  await cancelarInterna(env, r.id, 'liberada_por_huesped');
   return json(await vistaHuesped(env, await fila(env, r.id)), 200, cors);
 }
 
@@ -234,6 +253,7 @@ export async function vistaHuesped(env, r) {
   let texto = TEXTO_ESTADO[r.estado] || r.estado;
   if (r.estado === 'bloqueo' && r.medio_pago === 'transferencia') texto = 'Fechas retenidas · esperando tu transferencia';
   if (rechazado) texto = 'Tu pago no se aprobó: podés intentar con otra tarjeta o medio';
+  if (r.estado === 'cancelada') texto = 'Liberaste las fechas: la reserva quedó sin efecto';
   const v = {
     numero: r.numero, estado: r.estado, estado_texto: texto, prueba: r.origen === 'prueba',
     ingreso: r.ingreso, salida: r.salida, noches: r.noches, adultos: r.adultos, menores: r.menores, huespedes: r.huespedes,
@@ -241,6 +261,7 @@ export async function vistaHuesped(env, r) {
     medio_pago: r.medio_pago, vence_en: ['bloqueo', 'pendiente_pago', 'pago_en_proceso'].includes(r.estado) ? r.vence_en : null,
     nombre: r.nombre, horarios: casa.horarios, contacto_whatsapp: casa.contacto && casa.contacto.whatsapp,
     en_revision: r.estado === 'pago_verificado' && !!r.excepcion,
+    puede_liberar: ['bloqueo', 'pendiente_pago'].includes(r.estado) && vigente,
     pago: null, transferencia: null, confirmacion: null
   };
   if (r.medio_pago === 'mercadopago' && ['bloqueo', 'pendiente_pago'].includes(r.estado) && vigente) {

@@ -86,8 +86,9 @@ b = await bloquear(nuevasFechas()); o = await orden(b.id);
 const venceAntes = (await detalle(b.id)).vence_en;
 await mpEstado(o.mp_order_id, { status: 'action_required', status_detail: 'waiting_retry', pago: { status: 'failed', status_detail: 'rejected_by_issuer', paid_amount: '0.00' } });
 await webhook(o.mp_order_id); d = await detalle(b.id);
-ok(d.estado === 'pendiente_pago' && d.noches_retenidas === d.noches && d.pagado === 0, 'rechazado: no se registra seña, las fechas siguen retenidas hasta el vencimiento (puede reintentar)');
-ok(d.vence_en === venceAntes, 'un rechazo NO extiende la retención (no se trata como pago en proceso)');
+ok(d.estado === 'pendiente_pago' && d.noches_retenidas === d.noches && d.pagado === 0, 'rechazado con reintento posible: no se registra seña y las fechas siguen retenidas unos minutos (puede probar otra tarjeta)');
+const restan = (Date.parse(d.vence_en) - Date.now()) / 1000;
+ok(Date.parse(d.vence_en) <= Date.parse(venceAntes) && restan <= Number(process.env.RECHAZO_GRACIA_SEG || 300) + 2, `un rechazo ACORTA la retención (quedan ${Math.round(restan)} s) y nunca la extiende`);
 ok(d.eventos.includes('pago_rechazado') && !d.eventos.includes('pago_en_proceso'), 'queda registrado como rechazo, no como pago en proceso');
 ok(!/procesando/i.test((await publico(b.id)).mensaje || ''), 'al huésped no se le dice que el pago se está procesando');
 await webhook(o.mp_order_id); d = await detalle(b.id);
@@ -95,18 +96,27 @@ ok(d.eventos.filter(e => e === 'pago_rechazado').length === 1, 'aviso repetido d
 b = await bloquear(nuevasFechas()); o = await orden(b.id);
 await mpEstado(o.mp_order_id, { status: 'failed', status_detail: 'rejected_by_issuer', pago: { status: 'failed', status_detail: 'rejected_by_issuer', paid_amount: '0.00' } });
 await webhook(o.mp_order_id); d = await detalle(b.id);
-ok(d.estado === 'pendiente_pago' && d.eventos.includes('pago_rechazado'), 'orden "failed": también se registra como rechazo');
+ok(d.estado === 'vencida' && d.noches_retenidas === 0 && d.eventos.includes('pago_rechazado_fechas_liberadas'), 'orden "failed" (rechazo definitivo): las fechas se liberan enseguida');
 
-console.log('\n5) Pago pendiente (en revisión) y luego acreditado');
+console.log('\n5) Pago pendiente (en revisión): respeta la retención original y luego se acredita');
 b = await bloquear(nuevasFechas(), 20); o = await orden(b.id);
+const venceOriginal = (await detalle(b.id)).vence_en;
 await mpEstado(o.mp_order_id, { status: 'processing', status_detail: 'in_process', pago: { status: 'processing', status_detail: 'in_process' } });
 await webhook(o.mp_order_id); d = await detalle(b.id);
-const extension = (Date.parse(d.vence_en) - Date.now()) / 60e3;
-ok(d.estado === 'pago_en_proceso' && extension > 25 && extension < 31, `pendiente: retención renovada ${extension.toFixed(0)} min según el estado real (no 48 h fijas)`);
+ok(d.estado === 'pago_en_proceso' && d.vence_en === venceOriginal, 'pendiente: se mantiene la retención ORIGINAL, sin extensiones');
 await esperar(1000); await cron(); d = await detalle(b.id);
-ok(d.estado === 'pago_en_proceso' && d.noches_retenidas === d.noches, 'la conciliación periódica no libera un pago en proceso');
+ok(d.estado === 'pago_en_proceso' && d.noches_retenidas === d.noches, 'antes de vencer, la conciliación no libera un pago en proceso');
 await mpEstado(o.mp_order_id, pagado(String(b.sena))); await webhook(o.mp_order_id); d = await detalle(b.id);
 ok(d.estado === 'pago_verificado', 'cuando se acredita: pago verificado (sin confirmar)');
+
+console.log('\n5b) Pago pendiente que VENCE: libera las fechas; si se acredita tarde, se vuelve a comprobar la disponibilidad');
+b = await bloquear(nuevasFechas(), 6); o = await orden(b.id);
+await mpEstado(o.mp_order_id, { status: 'processing', status_detail: 'in_process', pago: { status: 'processing', status_detail: 'in_process' } });
+await webhook(o.mp_order_id);
+await esperar(7000); await cron(); d = await detalle(b.id);
+ok(d.estado === 'vencida' && d.noches_retenidas === 0 && d.eventos.includes('retencion_vencida_con_pago_pendiente'), 'venció con el pago pendiente: noches liberadas (sin bloqueo indefinido)');
+await mpEstado(o.mp_order_id, pagado(String(b.sena))); await webhook(o.mp_order_id); d = await detalle(b.id);
+ok(d.estado === 'pago_verificado' && d.noches_retenidas === d.noches && d.eventos.includes('pago_tardio_fechas_recuperadas'), 'acreditado tarde con fechas libres: vuelve a tomarlas tras comprobar disponibilidad');
 
 console.log('\n6) Bloqueo que vence sin pago');
 b = await bloquear(nuevasFechas(), 5); o = await orden(b.id);

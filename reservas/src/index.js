@@ -21,7 +21,7 @@
   Los datos personales se guardan solo en la base D1 privada. Ninguna respuesta pública los devuelve.
 */
 import { PANEL_HTML } from './panel-html.js';
-import { iniciarReserva, miReserva, pagarMiReserva, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago } from './automatico.js';
+import { iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago } from './automatico.js';
 
 const MAX_NOCHES = 30;
 const MAX_MESES_ADELANTE = 18;
@@ -37,6 +37,7 @@ export default {
       if (url.pathname === '/api/reservas' && req.method === 'POST') return await iniciarReserva(req, env, ctx, cors);
       if (url.pathname === '/api/mi-reserva' && req.method === 'GET') return await miReserva(req, env, cors);
       if (url.pathname === '/api/mi-reserva/pagar' && req.method === 'POST') return await pagarMiReserva(req, env, cors);
+      if (url.pathname === '/api/mi-reserva/cancelar' && req.method === 'POST') return await cancelarMiReserva(req, env, cors);
       const wg = url.pathname.match(/^\/api\/webhooks\/gestor\/([A-Za-z0-9_-]{1,100})$/);
       if (wg && req.method === 'POST') return await webhookGestor(req, env, wg[1]);
       if (url.pathname === '/api/cotizar' && req.method === 'POST') {
@@ -457,7 +458,7 @@ async function crearOrdenSena(req, env, cors) {
 
 // Crea (una sola vez) la orden de seña de una reserva retenida. La orden vence ORDEN_MARGEN_MIN minutos antes que la
 // retención, así un pago tardío siempre llega mientras las fechas siguen siendo nuestras (y si no, es una excepción).
-async function generarOrden(env, id) {
+async function generarOrden(env, id, acceso) {
   const r = await env.DB.prepare('SELECT * FROM reservas WHERE id = ?').bind(id).first();
   if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
   if (r.estado === 'pendiente_pago' && r.mp_checkout_url) return { fila: r, creada: false }; // repetida: misma orden
@@ -477,7 +478,9 @@ async function generarOrden(env, id) {
 
   const base = env.SITE_URL.replace(/\/$/, '');
   const monto = montoTexto(r.sena);
-  const vuelta = r.numero ? `${base}/reserva.html?n=${encodeURIComponent(r.numero)}&pago=` : `${base}/?reserva=${r.id}&pago=`;
+  // La vuelta desde Mercado Pago lleva el enlace privado (a=…): así funciona aunque el pago se haga en otro navegador,
+  // otra ventana o la app de Mercado Pago. reserva.html lo pasa al fragmento (#) y lo quita de la dirección al instante.
+  const vuelta = r.numero ? `${base}/reserva.html?n=${encodeURIComponent(r.numero)}${acceso ? '&a=' + encodeURIComponent(acceso) : ''}&pago=` : `${base}/?reserva=${r.id}&pago=`;
   const orden = {
     type: 'online',
     processing_mode: 'manual',
@@ -665,21 +668,34 @@ async function aplicarEstado(env, r, o, reintento = false) {
   const todosFallaron = pagos.length > 0 && pagos.every(p => p.status === 'failed');
   const rechazada = o.status === 'failed' || (o.status === 'action_required' && todosFallaron);
   const enProceso = !rechazada && (o.status === 'processing' || pagos.some(p => p.status === 'processing') || (o.status === 'action_required' && pagos.length > 0));
+  const gracia = Number(env.MP_GRACIA_SEG ?? 60) * 1000;
+  const liberar = (estado, tipo, detalle) => {
+    stmts.push(env.DB.prepare(`UPDATE reservas SET estado = ?, actualizada = ?, cm_estado = CASE cm_estado WHEN 'retenida' THEN 'liberacion_pendiente' ELSE cm_estado END WHERE id = ?`).bind(estado, t, r.id));
+    stmts.push(env.DB.prepare("UPDATE solicitudes SET estado = 'vencida', actualizada = ? WHERE reserva_id = ? AND estado = 'aprobada'").bind(t, r.id));
+    stmts.push(env.DB.prepare('DELETE FROM noches WHERE reserva_id = ?').bind(r.id));
+    stmts.push(evento(env, r.id, tipo, detalle));
+  };
   if (enProceso) {
-    // Pago pendiente o en revisión: se retienen las fechas mientras Mercado Pago lo siga informando así,
-    // renovando de a 30 min en cada consulta, con tope de 48 h desde la creación (después, revisión manual).
-    const tope = Date.parse(r.creada) + 48 * 3600e3;
-    const nuevo = Math.min(Math.max(Date.parse(r.vence_en || t), Date.now() + 30 * 60e3), tope);
-    const superado = Date.now() >= tope;
-    stmts.push(env.DB.prepare("UPDATE reservas SET estado = 'pago_en_proceso', vence_en = ?, revision_manual = CASE WHEN ? THEN 1 ELSE revision_manual END WHERE id = ?")
-      .bind(new Date(nuevo).toISOString(), superado ? 1 : 0, r.id));
+    // Pago pendiente o en revisión: se respeta la retención ORIGINAL (30 min); no se extiende.
+    // Si vence con el pago todavía pendiente, se liberan las noches. Si Mercado Pago lo acredita después, es un pago
+    // tardío: se vuelve a comprobar la disponibilidad antes de confirmar (y si ya no está libre, conflicto con devolución).
+    if (r.estado === 'vencida') { await env.DB.batch(stmts); return 'ok'; }
+    if (r.vence_en && Date.parse(r.vence_en) + gracia < Date.now()) {
+      liberar('vencida', 'retencion_vencida_con_pago_pendiente', { order: o.id, detalle: o.status_detail });
+      await env.DB.batch(stmts); return 'ok';
+    }
+    stmts.push(env.DB.prepare("UPDATE reservas SET estado = 'pago_en_proceso' WHERE id = ?").bind(r.id));
     if (r.estado !== 'pago_en_proceso') stmts.push(evento(env, r.id, 'pago_en_proceso', { detalle: o.status_detail }));
-    if (superado) stmts.push(evento(env, r.id, 'pago_en_proceso_supera_48h', { order: o.id }));
+    await env.DB.batch(stmts); return 'ok';
+  }
+  // Rechazo DEFINITIVO (orden "failed"): no hay reintento posible en esa orden → se liberan las noches ya.
+  if (o.status === 'failed' && o.status_detail !== 'expired' && ['bloqueo', 'pendiente_pago', 'pago_en_proceso'].includes(r.estado)) {
+    liberar('vencida', 'pago_rechazado_fechas_liberadas', { orden: o.status, detalle: o.status_detail });
     await env.DB.batch(stmts); return 'ok';
   }
 
   // Margen antes de cancelar una orden vencida, por si Mercado Pago todavía está terminando un pago (60 s por defecto).
-  const vencida = r.vence_en && Date.parse(r.vence_en) + Number(env.MP_GRACIA_SEG ?? 60) * 1000 < Date.now();
+  const vencida = r.vence_en && Date.parse(r.vence_en) + gracia < Date.now();
   // Terminal: cancelada / vencida / reembolsada; también "failed/expired" (la API real deja así una orden rechazada que venció),
   // o una orden vencida que, después del intento de cancelación, sigue sin pago acreditado ni en proceso.
   const terminada = ['canceled', 'expired', 'refunded'].includes(o.status)
@@ -703,8 +719,11 @@ async function aplicarEstado(env, r, o, reintento = false) {
     return await aplicarEstado(env, r, nueva.data, true);
   }
   if (rechazada) {
-    // Vuelve a "pendiente de pago" con el vencimiento ORIGINAL de la orden (sin extensiones por un rechazo).
-    stmts.push(env.DB.prepare("UPDATE reservas SET estado = 'pendiente_pago' WHERE id = ? AND estado <> 'pendiente_pago'").bind(r.id));
+    // Rechazo con reintento posible ("action_required / waiting_retry"): el huésped puede probar otra tarjeta en el mismo
+    // checkout, pero la retención se ACORTA a RECHAZO_GRACIA_SEG (5 min por defecto, nunca más que la original).
+    // Si no reintenta, al vencer se cancela la orden y las noches vuelven a quedar libres.
+    const corto = Math.min(Date.parse(r.vence_en || t), Date.now() + Number(env.RECHAZO_GRACIA_SEG ?? 300) * 1000);
+    stmts.push(env.DB.prepare("UPDATE reservas SET estado = 'pendiente_pago', vence_en = ? WHERE id = ?").bind(new Date(corto).toISOString(), r.id));
     const yaRegistrado = (await env.DB.prepare("SELECT COUNT(*) n FROM eventos WHERE reserva_id = ? AND tipo = 'pago_rechazado'").bind(r.id).first()).n > 0;
     if (!yaRegistrado || r.estado !== 'pendiente_pago') stmts.push(evento(env, r.id, 'pago_rechazado', { orden: o.status, detalle: o.status_detail, pago: (pagos[pagos.length - 1] || {}).status_detail || null }));
   }
@@ -789,9 +808,14 @@ async function reintentarAvisos(env) {
 async function conciliarOrdenes(env) {
   if (!env.MP_ACCESS_TOKEN) return;
   const t = ahora(), hace10 = new Date(Date.now() - 10 * 60e3).toISOString();
+  // También se siguen consultando (hasta 3 días) las retenciones que vencieron con un pago todavía pendiente:
+  // si Mercado Pago lo acredita tarde, se trata como pago tardío (con nueva comprobación de disponibilidad).
+  const hace3d = new Date(Date.now() - 3 * 864e5).toISOString();
   const { results } = await env.DB.prepare(`SELECT id, mp_order_id FROM reservas
-    WHERE estado IN ('pendiente_pago', 'pago_en_proceso') AND mp_order_id IS NOT NULL AND mp_order_id <> 'creando'
-      AND (vence_en < ? OR mp_consultada IS NULL OR mp_consultada < ?) ORDER BY vence_en LIMIT 25`).bind(t, hace10).all();
+    WHERE mp_order_id IS NOT NULL AND mp_order_id <> 'creando'
+      AND ((estado IN ('pendiente_pago', 'pago_en_proceso') AND (vence_en < ? OR mp_consultada IS NULL OR mp_consultada < ?))
+        OR (estado = 'vencida' AND mp_estado IN ('processing', 'action_required') AND creada > ? AND (mp_consultada IS NULL OR mp_consultada < ?)))
+    ORDER BY vence_en LIMIT 25`).bind(t, hace10, hace3d, hace10).all();
   for (const r of results) {
     try { await conciliarOrden(env, r.mp_order_id); }
     catch (e) { console.error('Conciliación falló', r.id, e && e.message || e); }

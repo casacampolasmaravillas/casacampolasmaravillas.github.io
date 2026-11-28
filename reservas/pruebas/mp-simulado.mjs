@@ -9,7 +9,7 @@ const sm = { reservas: [], ultimo: 9000, llamadas: 0, nonces: new Set(), caido: 
 
 const ordenes = new Map();     // id -> orden
 const porClave = new Map();    // idempotency key -> { id, cuerpo }
-let creadas = 0, cuentaPrueba = true, fallarGet = 0;
+let creadas = 0, cuentaPrueba = true, fallarGet = 0, fallarOrdenes = 0;
 const telegram = []; let telegramFalla = 0;
 const ical = { booking: [], airbnb: [], fallar: [] }; let jwks = { keys: [] };
 
@@ -32,8 +32,8 @@ http.createServer(async (req, res) => {
     if (c.currency) o.currency = c.currency;
     return responder(res, 200, o);
   }
-  if (url.pathname === '/__control/config') { const c = JSON.parse(cuerpo); if ('cuentaPrueba' in c) cuentaPrueba = c.cuentaPrueba; if ('fallarGet' in c) fallarGet = c.fallarGet; return responder(res, 200, { cuentaPrueba, fallarGet }); }
-  if (url.pathname === '/__control/resumen') return responder(res, 200, { creadas, ordenes: [...ordenes.values()].map(o => ({ id: o.id, status: o.status, total_amount: o.total_amount, external_reference: o.external_reference, expiration_time: o.expiration_time, not_allowed_types: o.config?.payment_method?.not_allowed_types })) });
+  if (url.pathname === '/__control/config') { const c = JSON.parse(cuerpo); if ('cuentaPrueba' in c) cuentaPrueba = c.cuentaPrueba; if ('fallarGet' in c) fallarGet = c.fallarGet; if ('fallarOrdenes' in c) fallarOrdenes = c.fallarOrdenes; return responder(res, 200, { cuentaPrueba, fallarGet, fallarOrdenes }); }
+  if (url.pathname === '/__control/resumen') return responder(res, 200, { creadas, ordenes: [...ordenes.values()].map(o => ({ id: o.id, status: o.status, total_amount: o.total_amount, external_reference: o.external_reference, expiration_time: o.expiration_time, not_allowed_types: o.config?.payment_method?.not_allowed_types, success_url: o.config?.online?.success_url })) });
 
   // --- Turnstile simulado: token "ok" = humano; cualquier otro = rechazado ---
   if (url.pathname === '/turnstile/v0/siteverify' && req.method === 'POST') {
@@ -113,6 +113,7 @@ http.createServer(async (req, res) => {
   if (url.pathname === '/v1/orders' && req.method === 'POST') {
     const clave = req.headers['x-idempotency-key'];
     if (!clave) return responder(res, 400, { error: 'empty_required_header' });
+    if (fallarOrdenes > 0) { fallarOrdenes--; return responder(res, 500, { error: 'internal_error' }); }
     const previa = porClave.get(clave);
     if (previa) return previa.cuerpo === cuerpo ? responder(res, 201, ordenes.get(previa.id)) : responder(res, 409, { error: 'idempotency_key_already_used' });
     const b = JSON.parse(cuerpo);
