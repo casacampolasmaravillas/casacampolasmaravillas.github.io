@@ -159,6 +159,38 @@ if (ESC === 'produccion') {
   ay = await ayuda({ nombre: 'A', contacto: 'x', mensaje: '' }, { 'x-clave-pruebas': CLAVE }); ok(ay.status === 400, 'ayuda con datos incompletos: 400');
   ay = await ayuda({ nombre: 'Ana', contacto: 'ana@example.com', mensaje: 'Hola hola', turnstile: 'malo' }, { 'x-clave-pruebas': CLAVE }); ok(ay.status === 403, 'ayuda sin Turnstile válido: 403');
 
+  console.log('\n4) Botón de arrepentimiento y credenciales separadas');
+  const arr = (body, hh = {}) => fetch(BASE + '/api/arrepentimiento', { method: 'POST', headers: { 'content-type': 'application/json', 'x-clave-pruebas': CLAVE, ...hh }, body: JSON.stringify({ turnstile: 'ok', ...body }) }).then(async x => ({ status: x.status, ...(await x.json()) }));
+  const consulta = (gestion, email) => fetch(BASE + '/api/arrepentimiento/consulta', { method: 'POST', headers: { 'content-type': 'application/json', 'x-clave-pruebas': CLAVE }, body: JSON.stringify({ gestion, email }) }).then(async x => ({ status: x.status, ...(await x.json()) }));
+  let FA = fechas(3), rA = await reservar(FA); await pagar(rA.numero, APROBADO);
+  let tgA = (await telegram()).length;
+  let A = await arr({ nombre: 'Lucía Prueba', email: 'LUCIA@example.com', numero: rA.numero });
+  ok(A.status === 201 && /^ARR-\d{6}-[A-Z0-9]{5}$/.test(A.gestion) && A.identificada && A.constancia.includes(A.gestion) && A.recibida, 'sin cuenta: número de gestión, fecha y hora y constancia al instante (reserva identificada por número + correo)');
+  ok((await nuevosTg(tgA)).some(t => /BOTÓN DE ARREPENTIMIENTO/.test(t) && t.includes(A.gestion) && /corresponde aceptar/.test(t)), 'Telegram a los dueños con la evaluación orientativa (en plazo)');
+  let B = await arr({ nombre: 'Otra Persona', email: 'otra@example.com', numero: rA.numero });
+  ok(B.status === 201 && !B.identificada, 'datos que no coinciden con la reserva: se registra igual, como NO identificada (no se revoca nada)');
+  ok((await arr({ nombre: 'X', email: 'mal' })).status === 400, 'correo inválido: 400');
+  ok((await arr({ nombre: 'Ana', email: 'a@b.com', turnstile: 'malo' })).status === 403, 'sin Turnstile válido: 403');
+  let lista = await admin('/api/admin/arrepentimientos');
+  const itA = lista.arrepentimientos.find(x => x.gestion === A.gestion), itB = lista.arrepentimientos.find(x => x.gestion === B.gestion);
+  ok(itA && itA.sugerencia === 'procedente' && itA.verificada === 1 && itB.sugerencia === 'sin_identificar', 'panel: trámites con evaluación «procedente» / «sin identificar»');
+  let C = await consulta(A.gestion, 'lucia@example.com'); ok(C.status === 200 && C.estado === 'recibida' && !C.devolucion, 'el huésped consulta su gestión: en evaluación');
+  ok((await consulta(A.gestion, 'otro@example.com')).status === 404, 'consulta con otro correo: no muestra nada');
+  await fetch(MP + '/__control/config', { method: 'POST', body: JSON.stringify({ fallarReembolsos: 1 }) });
+  let ac = await admin(`/api/admin/arrepentimientos/${itA.id}/aceptar`, {});
+  let dA = await det(rA.numero);
+  ok(ac.status === 200 && /^pendiente/.test(ac.devolucion) && dA.estado === 'cancelada' && dA.noches_retenidas === 0, 'aceptado: reserva revocada y fechas liberadas; Mercado Pago falló → devolución PENDIENTE');
+  C = await consulta(A.gestion, 'lucia@example.com'); ok(C.estado === 'aceptada' && C.devolucion && C.devolucion.estado === 'en_curso' && C.respuesta, 'el huésped ve «aceptada» y la devolución EN CURSO (no realizada)');
+  const dvA = (await admin('/api/admin/resumen')).devoluciones.find(x => x.numero === rA.numero);
+  let ej = await admin(`/api/admin/devoluciones/${dvA.id}/ejecutar`, {}); ok(ej.status === 200, 'reintento seguro desde el panel: Mercado Pago confirma la devolución');
+  C = await consulta(A.gestion, 'lucia@example.com'); ok(C.devolucion.estado === 'realizada', 'recién ahora figura «realizada»');
+  let vA = await mi(rA.acceso); ok(vA.estado === 'cancelada' && vA.devolucion && vA.devolucion.estado === 'realizada' && !vA.contacto_anfitrion && /arrepentimiento/.test(vA.estado_texto), 'en su enlace privado: reserva revocada por arrepentimiento y devolución realizada');
+  ok((await admin(`/api/admin/arrepentimientos/${itA.id}/aceptar`, {})).status === 409 && (await admin(`/api/admin/devoluciones/${dvA.id}/ejecutar`, {})).status === 409, 'aceptar o devolver dos veces: no se repite (sin devolución duplicada)');
+  ok((await mpResumen()).ordenes.filter(o => o.id === dA.mp_order_id).length === 1, 'una sola orden en Mercado Pago para esa reserva');
+  ok((await admin(`/api/admin/arrepentimientos/${itB.id}/rechazar`, { respuesta: 'No pudimos identificar una reserva a tu nombre con esos datos.' })).status === 200 && (await consulta(B.gestion, 'otra@example.com')).estado === 'rechazada', '«No procede» con respuesta visible para el solicitante');
+  ok((await reservar(FA)).status === 201, 'las fechas revocadas vuelven a estar disponibles');
+  const dp = await (await fetch(BASE + '/api/pruebas/mp-produccion')).json();
+  ok(dp.token_cargado === false && dp.mp_modo === 'prueba' && dp.pagos_habilitados === false && !/APP_USR|TEST-/.test(JSON.stringify(dp)), 'producción: sin credenciales reales cargadas, cobros apagados y el diagnóstico no expone secretos');
   // f) Nada de esto toca los calendarios reales
   ok(!enIcs(await ics(), F), 'ninguna reserva de prueba aparece en los calendarios que importan Booking y Airbnb');
   ok((await cotizar(F, false)).disponible === true, 'para el público, las fechas de prueba nunca figuran ocupadas');

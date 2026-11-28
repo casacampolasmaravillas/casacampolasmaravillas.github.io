@@ -23,6 +23,7 @@
 import { PANEL_HTML } from './panel-html.js';
 import { recordarDevoluciones, reconciliarGestor } from './operacion.js';
 import { bloquesManuales } from './bloqueos.js';
+import { solicitarArrepentimiento, consultarArrepentimiento, recordarArrepentimientos } from './arrepentimiento.js';
 import { esRutaInternaMP, iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, enviarAyuda, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago, recordarBloqueos } from './automatico.js';
 
 const MAX_NOCHES = 30;
@@ -49,6 +50,9 @@ export default {
       const wg = url.pathname.match(/^\/api\/webhooks\/gestor\/([A-Za-z0-9_-]{1,100})$/);
       if (wg && req.method === 'POST') return await webhookGestor(req, env, wg[1]);
       if (url.pathname === '/api/ocupadas' && req.method === 'GET') return await ocupadasPublicas(env, cors);
+      if (url.pathname === '/api/arrepentimiento' && req.method === 'POST') return await solicitarArrepentimiento(req, env, cors);
+      if (url.pathname === '/api/arrepentimiento/consulta' && req.method === 'POST') return await consultarArrepentimiento(req, env, cors);
+      if (url.pathname === '/api/pruebas/mp-produccion' && req.method === 'GET') return json(await diagnosticoProduccion(env), 200, { ...cors, 'cache-control': 'no-store' });
       if (url.pathname === '/api/cotizar' && req.method === 'POST') {
         const esPrueba = await claveDePruebaValida(req, env);
         if (!esPrueba) await limitar(env.LIMITE_COTIZAR, req);
@@ -429,8 +433,13 @@ const centavos = v => Math.round(Number(v) * 100);
 const montoTexto = n => Number(n).toFixed(2);
 const ESTADOS_CERRADOS = ['pago_verificado', 'confirmada', 'conflicto', 'cancelada'];
 
-async function mpFetch(env, ruta, { method = 'GET', body, idempotencia } = {}) {
-  const headers = { authorization: `Bearer ${env.MP_ACCESS_TOKEN}`, accept: 'application/json' };
+// Credenciales SEPARADAS: las reservas de prueba usan siempre MP_ACCESS_TOKEN (cuenta de prueba); las reales usan
+// MP_ACCESS_TOKEN_PROD. Así cargar producción no pisa el sandbox y una reserva de prueba nunca toca dinero real.
+const esProd = r => !!r && r.origen !== 'prueba';
+async function mpFetch(env, ruta, { method = 'GET', body, idempotencia, prod = false } = {}) {
+  const token = String((prod ? env.MP_ACCESS_TOKEN_PROD : env.MP_ACCESS_TOKEN) || '').trim();
+  if (!token) return { status: 503, ok: false, data: { error: prod ? 'mp_produccion_sin_configurar' : 'mp_sin_configurar' } };
+  const headers = { authorization: `Bearer ${token}`, accept: 'application/json' };
   if (body) headers['content-type'] = 'application/json';
   if (idempotencia) headers['x-idempotency-key'] = idempotencia;
   const r = await fetch(mpBase(env) + ruta, { method, headers, body: body ? JSON.stringify(body) : undefined });
@@ -442,7 +451,6 @@ async function mpFetch(env, ruta, { method = 'GET', body, idempotencia } = {}) {
 // Doble traba: MP_MODO debe ser "prueba" y la cuenta del token debe ser una cuenta de prueba de Mercado Pago.
 let cuentaPruebaOk = null;
 async function exigirModoPrueba(env) {
-  if (env.MP_MODO !== 'prueba') throw new ErrorUsuario('modo_no_permitido', 'Los pagos solo funcionan en modo de prueba.', 403);
   if (!env.MP_ACCESS_TOKEN) throw new ErrorUsuario('mp_sin_configurar', 'Mercado Pago no está configurado.', 503);
   const huella = env.MP_ACCESS_TOKEN.slice(-10);
   if (cuentaPruebaOk === huella) return;
@@ -452,6 +460,29 @@ async function exigirModoPrueba(env) {
     throw new ErrorUsuario('cuenta_no_prueba', 'Las credenciales cargadas no son de una cuenta de prueba: no se crean órdenes.', 403);
   }
   cuentaPruebaOk = huella;
+}
+
+// Traba para cobrar: reservas de PRUEBA → cuenta de prueba; reservas REALES → solo con MP_MODO = "produccion",
+// PAGOS_HABILITADOS = "true", un token de producción (APP_USR-) y una cuenta que NO sea de prueba.
+let cuentaProdOk = null;
+async function exigirModoPago(env, origen) {
+  if (origen === 'prueba') return exigirModoPrueba(env);
+  if (env.MP_MODO !== 'produccion' || env.PAGOS_HABILITADOS !== 'true') throw new ErrorUsuario('modo_no_permitido', 'Los pagos reales todavía no están habilitados.', 403);
+  const tk = String(env.MP_ACCESS_TOKEN_PROD || '').trim();
+  if (!/^APP_USR-/.test(tk)) throw new ErrorUsuario('mp_sin_configurar', 'Mercado Pago (producción) no está configurado.', 503);
+  if (cuentaProdOk === tk.slice(-10)) return;
+  const r = await mpFetch(env, '/users/me', { prod: true });
+  if (!r.ok || ((r.data && r.data.tags) || []).includes('test_user')) throw new ErrorUsuario('cuenta_no_produccion', 'Las credenciales de producción no son válidas o son de una cuenta de prueba.', 403);
+  cuentaProdOk = tk.slice(-10);
+}
+// Diagnóstico sin secretos: si las credenciales de producción están cargadas y son válidas (para el script de carga).
+async function diagnosticoProduccion(env) {
+  const tk = String(env.MP_ACCESS_TOKEN_PROD || '').trim(), ws = String(env.MP_WEBHOOK_SECRET_PROD || '').trim();
+  const huella = async s => s ? [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].slice(0, 5).map(b => b.toString(16).padStart(2, '0')).join('') : null;
+  let cuenta = null;
+  if (tk) { const r = await mpFetch(env, '/users/me', { prod: true }); cuenta = !r.ok ? 'rechazado_http_' + r.status : (((r.data && r.data.tags) || []).includes('test_user') ? 'cuenta_de_prueba' : 'produccion'); }
+  return { token_cargado: !!tk, token_formato: tk ? /^APP_USR-/.test(tk) : null, token_huella: await huella(tk), cuenta,
+    webhook_secreto_cargado: !!ws, webhook_secreto_huella: await huella(ws), mp_modo: env.MP_MODO || 'prueba', pagos_habilitados: env.PAGOS_HABILITADOS === 'true' };
 }
 
 function evento(env, reservaId, tipo, detalle) {
@@ -480,6 +511,7 @@ async function generarOrden(env, id, acceso) {
   if (r.estado === 'pendiente_pago' && r.mp_checkout_url) return { fila: r, creada: false }; // repetida: misma orden
   if (r.estado !== 'bloqueo') throw new ErrorUsuario('estado_invalido', 'Esta reserva no admite un pago nuevo.', 409);
   if (r.medio_pago === 'transferencia') throw new ErrorUsuario('estado_invalido', 'Esta reserva se paga por transferencia.', 409);
+  await exigirModoPago(env, r.origen);
   const restante = (Date.parse(r.vence_en) - Date.now()) / 1000;
   if (!(restante >= Number(env.ORDEN_MIN_SEGUNDOS || 120))) throw new ErrorUsuario('bloqueo_por_vencer', 'El tiempo para pagar está por vencer. Volvé a elegir las fechas.', 409);
 
@@ -518,7 +550,7 @@ async function generarOrden(env, id, acceso) {
   };
   let res;
   try {
-    res = await mpFetch(env, '/v1/orders', { method: 'POST', body: orden, idempotencia: `orden-${r.id}` });
+    res = await mpFetch(env, '/v1/orders', { method: 'POST', body: orden, idempotencia: `orden-${r.id}`, prod: esProd(r) });
   } catch (e) {
     await env.DB.prepare("UPDATE reservas SET mp_order_id = NULL WHERE id = ? AND mp_order_id = 'creando'").bind(id).run();
     throw e;
@@ -569,8 +601,16 @@ function igualesTiempoConstante(a, b) {
 }
 
 export async function validarFirma(env, xSignature, xRequestId, dataId) {
-  const secreto = (env.MP_WEBHOOK_SECRET || '').trim();
-  if (!secreto) return { ok: false, motivo: 'sin_secreto' };
+  // Cada entorno de Mercado Pago (prueba / productivo) tiene su propia clave secreta de webhooks.
+  let ultimo = { ok: false, motivo: 'sin_secreto' };
+  for (const s of [env.MP_WEBHOOK_SECRET, env.MP_WEBHOOK_SECRET_PROD]) {
+    const secreto = String(s || '').trim(); if (!secreto) continue;
+    ultimo = await validarFirmaCon(secreto, env, xSignature, xRequestId, dataId);
+    if (ultimo.ok) return ultimo;
+  }
+  return ultimo;
+}
+async function validarFirmaCon(secreto, env, xSignature, xRequestId, dataId) {
   if (!xSignature) return { ok: false, motivo: 'sin_firma' };
   let ts = null, v1 = null;
   for (const parte of xSignature.split(',')) {
@@ -628,7 +668,8 @@ async function procesarAviso(env, avisoId) {
     if (a.tipo === 'order' || /^ORD/i.test(a.data_id)) orderId = a.data_id;
     else if (a.tipo === 'payment') {
       // Aviso de pago: se busca la orden a través de la reserva (external_reference del pago).
-      const p = await mpFetch(env, `/v1/payments/${encodeURIComponent(a.data_id)}`);
+      let p = await mpFetch(env, `/v1/payments/${encodeURIComponent(a.data_id)}`);
+      if (!p.ok && env.MP_ACCESS_TOKEN_PROD) p = await mpFetch(env, `/v1/payments/${encodeURIComponent(a.data_id)}`, { prod: true });
       if (p.ok && p.data && p.data.external_reference) {
         const r = await env.DB.prepare('SELECT mp_order_id FROM reservas WHERE id = ?').bind(p.data.external_reference).first();
         orderId = r && r.mp_order_id;
@@ -646,7 +687,9 @@ async function procesarAviso(env, avisoId) {
 /* ---------- 3) Estado real de la orden ---------- */
 
 async function conciliarOrden(env, orderId) {
-  const res = await mpFetch(env, `/v1/orders/${encodeURIComponent(orderId)}`);
+  // La credencial depende de la reserva dueña de la orden (prueba o real); el estado SIEMPRE se consulta a Mercado Pago.
+  const duena = await env.DB.prepare('SELECT origen FROM reservas WHERE mp_order_id = ?').bind(orderId).first();
+  const res = await mpFetch(env, `/v1/orders/${encodeURIComponent(orderId)}`, { prod: esProd(duena) });
   if (res.status === 404) return 'orden_inexistente';
   if (!res.ok || !res.data) throw new Error(`Mercado Pago GET order HTTP ${res.status}`);
   const o = res.data;
@@ -729,8 +772,8 @@ async function aplicarEstado(env, r, o, reintento = false) {
   if (vencida && !reintento && (o.status === 'created' || o.status === 'failed' || o.status === 'action_required')) {
     // Venció el bloqueo y no hay pago acreditado ni en proceso: se cancela la orden en Mercado Pago antes de liberar.
     await env.DB.batch(stmts);
-    const c = await mpFetch(env, `/v1/orders/${encodeURIComponent(o.id)}/cancel`, { method: 'POST', idempotencia: `cancelar-${o.id}` });
-    const nueva = await mpFetch(env, `/v1/orders/${encodeURIComponent(o.id)}`); // estado real después del intento
+    const c = await mpFetch(env, `/v1/orders/${encodeURIComponent(o.id)}/cancel`, { method: 'POST', idempotencia: `cancelar-${o.id}`, prod: esProd(r) });
+    const nueva = await mpFetch(env, `/v1/orders/${encodeURIComponent(o.id)}`, { prod: esProd(r) }); // estado real después del intento
     if (!nueva.ok || !nueva.data) throw new Error(`Mercado Pago GET order tras cancelar HTTP ${nueva.status} (cancel ${c.status})`);
     return await aplicarEstado(env, r, nueva.data, true);
   }
@@ -809,21 +852,21 @@ async function confirmarSiCorresponde(env, id) {
 async function tareaProgramada(env) {
   const tareas = [['vencer', () => vencerBloqueos(env)], ['avisos', () => reintentarAvisos(env)], ['conciliar', () => conciliarOrdenes(env)],
     ['notificaciones', () => reintentarNotificaciones(env)], ['gestor', () => procesarGestor(env)],
-    ['devoluciones', () => recordarDevoluciones(env)], ['conciliar_gestor', () => reconciliarGestor(env)], ['bloqueos', () => recordarBloqueos(env)]];
+    ['devoluciones', () => recordarDevoluciones(env)], ['conciliar_gestor', () => reconciliarGestor(env)], ['bloqueos', () => recordarBloqueos(env)], ['arrepentimientos', () => recordarArrepentimientos(env)]];
   for (const [nombre, f] of tareas) {
     try { await f(); } catch (e) { console.error('Tarea programada falló:', nombre, e && e.stack || e); }
   }
 }
 
 async function reintentarAvisos(env) {
-  if (!env.MP_ACCESS_TOKEN) return;
+  if (!env.MP_ACCESS_TOKEN && !env.MP_ACCESS_TOKEN_PROD) return;
   const desde = new Date(Date.now() - 3 * 864e5).toISOString();
   const { results } = await env.DB.prepare('SELECT id FROM avisos_mp WHERE procesado = 0 AND intentos < 8 AND recibido > ? ORDER BY id LIMIT 25').bind(desde).all();
   for (const { id } of results) await procesarAviso(env, id);
 }
 
 async function conciliarOrdenes(env) {
-  if (!env.MP_ACCESS_TOKEN) return;
+  if (!env.MP_ACCESS_TOKEN && !env.MP_ACCESS_TOKEN_PROD) return;
   const t = ahora(), hace10 = new Date(Date.now() - 10 * 60e3).toISOString();
   // También se siguen consultando (hasta 3 días) las retenciones que vencieron con un pago todavía pendiente:
   // si Mercado Pago lo acredita tarde, se trata como pago tardío (con nueva comprobación de disponibilidad).
@@ -1309,5 +1352,5 @@ export const _internos = { precioPorNoche, listaNoches, nochesEntre, fechaValida
 export {
   json, ErrorUsuario, leerJson, ahora, datosCasa, calendarioPublicado, validarEstadia, validarContacto, calcularPrecio,
   revisarDisponibilidad, claveDePruebaValida, verificarTurnstile, limitar, listaNoches, addDays, evento, generarOrden,
-  exigirModoPrueba, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
+  exigirModoPrueba, exigirModoPago, esProd, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
 };

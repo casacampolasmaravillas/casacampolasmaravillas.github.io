@@ -57,7 +57,7 @@
     "saldo": "El 50 % restante se abona al ingresar.",
     "confirmacion": "La reserva se confirma cuando la seña está acreditada y los dueños la confirman.",
     "preferencia_sin_sena_horas": 48,
-    "cancelacion": "No hay cancelación gratuita: la seña no es reembolsable.",
+    "cancelacion": "Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (derecho de arrepentimiento: 10 días corridos desde la contratación, avisando al menos 24 horas antes del ingreso). Si no podemos cumplir la reserva o hubo un cobro indebido, se devuelve lo que corresponda.",
     "pago": { "medio": "Transferencia bancaria", "alias": "gonzalobiassi1", "titular": "Gonzalo Amir Biassi" }
   },
   "normas": {

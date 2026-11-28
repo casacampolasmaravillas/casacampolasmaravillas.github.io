@@ -97,6 +97,20 @@ async function verResumen() {
   h += d.pendientes.length ? d.pendientes.map(function (r) { return '<div class="s">' + etiq(r) + linea(r) + '<div class="m">Retenida hasta ' + fh(r.vence_en) + '</div>' + (r.medio_pago === 'transferencia' && r.estado === 'bloqueo' ? boton('Seña acreditada (transferencia verificada)', 'acreditar', r.id, 'pri') : '') + boton('Ver detalle', 'ver', r.id) + (['bloqueo', 'pendiente_pago'].includes(r.estado) ? boton('Cancelar y liberar fechas', 'cancelar', r.id, 'no') : '') + '</div>'; }).join('') : '<p class="vacio">No hay pagos en curso.</p>';
   h += '<h2>Próximas llegadas confirmadas (' + d.proximas.length + ')</h2>';
   h += d.proximas.length ? d.proximas.map(function (r) { return '<div class="s">' + etiq(r) + linea(r) + '<div class="m">Saldo a cobrar al ingresar: <b>' + p(r.saldo) + '</b> · confirmada ' + (r.confirmada_por === 'automatica' ? 'automáticamente' : 'por ' + esc(r.confirmada_por)) + ' el ' + fh(r.confirmada_en) + '</div>' + boton('Ver detalle', 'ver', r.id) + '</div>'; }).join('') : '<p class="vacio">No hay llegadas confirmadas.</p>';
+  var ar = (await api('/api/admin/arrepentimientos')).arrepentimientos, arP = ar.filter(function (x) { return x.estado === 'recibida'; });
+  if (arP.length) $('#tabs [data-t=resumen]').innerHTML = 'Resumen<span class="n">' + (nAt + arP.length) + '</span>';
+  var arH = '<h2>Arrepentimientos (' + arP.length + ' sin responder)</h2><p class="m">Botón de arrepentimiento: hay que responder dentro de las 24 h. No es una cancelación voluntaria común.</p>';
+  arH += ar.length ? ar.slice(0, 20).map(function (x) {
+    return '<div class="s"' + (x.estado === 'recibida' ? ' style="border:2px solid #b3261e"' : '') + '><b>' + esc(x.gestion) + '</b> · ' + esc(x.estado) + (x.origen === 'prueba' ? '<span class="e prueba">prueba</span>' : '') + ' · recibida ' + fh(x.creada) +
+      '<div class="m">' + esc(x.nombre) + ' · ' + esc(x.email) + (x.telefono ? ' · ' + esc(x.telefono) : '') + '</div>' +
+      '<div class="m">Reserva: ' + (x.numero ? esc(x.numero) + ' (' + esc(x.reserva_estado) + ') ' + f(x.ingreso) + ' → ' + f(x.salida) + ' · pagado ' + p(x.pagado) : esc(x.numero_reserva || 'sin número') + ' — NO identificada') + '</div>' +
+      (x.mensaje ? '<div class="m">«' + esc(x.mensaje) + '»</div>' : '') +
+      '<p class="msg">' + esc(x.sugerencia_texto) + '</p>' +
+      (x.respuesta ? '<div class="m">Respuesta: ' + esc(x.respuesta) + '</div>' : '') +
+      (x.devolucion_estado ? '<div class="m">Devolución: <b>' + (x.devolucion_estado === 'realizada' ? 'realizada (confirmada por Mercado Pago)' : 'pendiente') + '</b>' + (x.ultimo_error ? ' · ' + esc(x.ultimo_error) : '') + '</div>' : '') +
+      (x.estado === 'recibida' ? '<button class="pri" data-arr="aceptar" data-id="' + x.id + '">Aceptar: revocar y devolver</button><button class="no" data-arr="rechazar" data-id="' + x.id + '">No procede (responder)</button>' : '') + '</div>';
+  }).join('') : '<p class="vacio">No hay solicitudes.</p>';
+  h += arH;
   el.innerHTML = h; pintarSistema(s);
 }
 function pintarSistema(s) {
@@ -213,6 +227,21 @@ document.addEventListener('click', async function (e) {
     await post('/api/admin/bloqueos/' + id + '/liberar', { confirmado: true, motivo: prompt('Motivo (opcional, p. ej. «cancelada en Booking»):') || '' });
     alert('✓ Bloqueo liberado.'); return mostrar('calendario');
   } catch (err) { alert(err.message); if (bc) { bc.disabled = false; bc.textContent = 'Bloquear fechas'; } }
+});
+document.addEventListener('click', async function (e) {
+  var b = e.target.closest('button[data-arr]'); if (!b) return;
+  try {
+    if (b.dataset.arr === 'aceptar') {
+      if (!confirm('¿Aceptar el arrepentimiento? La reserva queda revocada, las fechas se liberan y se devuelve el total abonado con Mercado Pago (se informa como realizada solo si Mercado Pago lo confirma).')) return;
+      var r = await post('/api/admin/arrepentimientos/' + b.dataset.id + '/aceptar', { respuesta: prompt('Respuesta para el huésped (opcional; si la dejás vacía se usa un texto estándar):') || '' });
+      alert('Aceptado. Devolución: ' + (r.devolucion || 'no correspondía (sin pago)') + '. Avisale también por correo al huésped.');
+    } else {
+      var t = prompt('Explicá al huésped por qué no procede (se le muestra al consultar su gestión):'); if (!t) return;
+      await post('/api/admin/arrepentimientos/' + b.dataset.id + '/rechazar', { respuesta: t });
+      alert('Registrado. Enviale también la respuesta por correo.');
+    }
+    mostrar(actual);
+  } catch (err) { alert(err.message); }
 });
 document.addEventListener('change', async function (e) {
   var c = e.target.closest('input[data-bloq]'); if (!c) return;

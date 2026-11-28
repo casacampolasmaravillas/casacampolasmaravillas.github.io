@@ -13,7 +13,7 @@ const OUT = path.join(ROOT, '_site');
 
 // Archivos y carpetas que forman la web pública.
 const PUBLICOS = [
-  'index.html', 'reserva.html', 'diagnostico.html', 'robots.txt', 'sitemap.xml', 'llms.txt',
+  'index.html', 'reserva.html', 'arrepentimiento.html', 'diagnostico.html', 'robots.txt', 'sitemap.xml', 'llms.txt',
   'css', 'js', 'img',
   'data/casa.json', 'data/ocupadas-sync.json'
 ];
@@ -44,7 +44,7 @@ for (const rel of ['js/app.js', 'diagnostico.html']) {
   if (fs.existsSync(p)) fs.writeFileSync(p, fs.readFileSync(p, 'utf8').split('__VERSION_WEB__').join(VERSION));
 }
 const huella = rel => crypto.createHash('sha256').update(fs.readFileSync(path.join(OUT, rel))).digest('hex').slice(0, 10);
-for (const pagina of ['index.html', 'reserva.html']) {
+for (const pagina of ['index.html', 'reserva.html', 'arrepentimiento.html']) {
   const p = path.join(OUT, pagina);
   if (!fs.existsSync(p)) continue;
   let html = fs.readFileSync(p, 'utf8');

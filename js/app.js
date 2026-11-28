@@ -342,14 +342,14 @@
       'La seña se paga con <strong>Mercado Pago</strong> (débito, crédito o dinero en cuenta). Tus fechas quedan retenidas <strong>30 minutos</strong> mientras pagás.',
       'La reserva queda <strong>confirmada cuando la seña está acreditada</strong> y se verifica la disponibilidad. Lo ves en tu enlace privado, junto con el comprobante.',
       'Los intereses o costos de financiación del medio de pago que elijas quedan a tu cargo.',
-      '<strong>No hay cancelación gratuita:</strong> la seña no es reembolsable. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
+      'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
       'Ingreso de 15:00 a 18:00 · Salida hasta las 11:00.'
     ],
     solicitud: [
       'Enviar la solicitud <strong>no reserva las fechas ni tiene costo</strong>. Revisamos la disponibilidad y te respondemos.',
       'Si aprobamos tu solicitud, te guardamos las fechas <strong>48 horas</strong> para que pagues la <strong>seña del 50 %</strong>. Si no se acredita en ese plazo, las fechas se liberan.',
       'La reserva queda <strong>confirmada cuando la seña está acreditada</strong> y te lo confirmamos. El <strong>50 % restante se paga al ingresar</strong>.',
-      '<strong>No hay cancelación gratuita:</strong> la seña no es reembolsable. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
+      'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
       'Ingreso de 15:00 a 18:00 · Salida hasta las 11:00.'
     ]
   };

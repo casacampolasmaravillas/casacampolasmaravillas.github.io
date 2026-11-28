@@ -41,12 +41,16 @@ export async function ejecutarDevolucion(env, devId, quien) {
   if (!d) throw new ErrorUsuario('no_encontrado', 'Devolución inexistente.', 404);
   if (d.estado !== 'pendiente_revision') throw new ErrorUsuario('estado_invalido', 'Esta devolución ya está resuelta.', 409);
   if (!/^ORD/i.test(d.mp_order_id || '')) throw new ErrorUsuario('no_mercado_pago', 'Esta seña no se cobró con Mercado Pago: devolvela por transferencia y marcala como realizada.', 409);
-  if ((env.MP_MODO || 'prueba') === 'prueba') await exigirModoPrueba(env);
-  else if (!env.MP_ACCESS_TOKEN) throw new ErrorUsuario('mp_sin_configurar', 'Mercado Pago no está configurado.', 503);
+  const prod = d.origen !== 'prueba';
+  if (!prod) await exigirModoPrueba(env);
+  else if (!/^APP_USR-/.test(String(env.MP_ACCESS_TOKEN_PROD || '').trim())) throw new ErrorUsuario('mp_sin_configurar', 'Mercado Pago (producción) no está configurado.', 503);
+  // Nunca dos devoluciones del mismo dinero: si ya hay otra devolución REALIZADA de esta orden, no se repite.
+  const otra = await env.DB.prepare("SELECT id FROM devoluciones WHERE mp_order_id = ? AND estado = 'realizada' AND id <> ?").bind(d.mp_order_id, d.id).first();
+  if (otra) throw new ErrorUsuario('ya_devuelta', 'Esta seña ya fue devuelta por otra gestión. No se repite.', 409);
   const id = encodeURIComponent(d.mp_order_id);
-  const res = await mpFetch(env, `/v1/orders/${id}/refund`, { method: 'POST', idempotencia: `devolucion-${d.id}` });
+  const res = await mpFetch(env, `/v1/orders/${id}/refund`, { method: 'POST', idempotencia: `devolucion-${d.mp_order_id}`, prod });
   // Nunca se confía en la respuesta del pedido: se vuelve a consultar el estado REAL de la orden.
-  const o = await mpFetch(env, `/v1/orders/${id}`);
+  const o = await mpFetch(env, `/v1/orders/${id}`, { prod });
   const st = o.data && o.data.status, reintegros = (o.data && o.data.transactions && o.data.transactions.refunds) || [];
   const confirmado = st === 'refunded' || reintegros.some(x => ['processed', 'approved', 'refunded'].includes(x.status));
   const t = ahora();

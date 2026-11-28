@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Botón de arrepentimiento · Casa Campo Las Maravillas</title>
+<meta name="description" content="Botón de arrepentimiento y política de cancelación de Casa Campo Las Maravillas, Merlo, San Luis.">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#5b6b4a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%235b6b4a'/%3E%3Cpath d='M12 44 L26 24 L34 34 L40 27 L52 44 Z' fill='%23f4ede0'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/estilos.css">
+<style>
+.arr{max-width:720px;margin:0 auto;padding:96px 16px 40px}.arr h1{font-family:Fraunces,serif;font-size:1.9rem;margin:0 0 8px}
+.arr section{background:#fff;border-radius:16px;padding:18px;margin:16px 0;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+.arr label{display:block;margin:10px 0 4px;font-weight:500}.arr input,.arr textarea{width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px;border:1px solid #ccc;border-radius:10px}
+.arr .btn{margin-top:14px;width:100%}.arr .msg{color:#964d2c}.arr .ok{background:#eef3e6;border-radius:12px;padding:14px}.arr small{color:#666}
+.arr ul{padding-left:20px}.arr li{margin:6px 0}
+</style>
+</head>
+<body class="pag-reserva">
+<header class="nav is-solid"><div class="nav__in"><a href="./" class="nav__logo">Casa Campo <em>Las Maravillas</em></a></div></header>
+<main class="arr" id="contenido">
+  <h1>Botón de arrepentimiento</h1>
+  <p>Si contrataste tu estadía a distancia (por la web o por WhatsApp), podés revocar la contratación con este formulario. No necesitás crear una cuenta.</p>
+
+  <section aria-labelledby="t-form">
+    <h2 id="t-form">Solicitar el arrepentimiento</h2>
+    <form id="f-arr" novalidate>
+      <label for="a-nombre">Nombre y apellido de quien reservó</label><input id="a-nombre" name="nombre" autocomplete="name" required maxlength="100">
+      <label for="a-email">Correo electrónico usado al reservar</label><input id="a-email" name="email" type="email" autocomplete="email" required maxlength="120">
+      <label for="a-numero">Número de reserva <small>(si lo tenés, por ejemplo CC-261210-AB12)</small></label><input id="a-numero" name="numero" maxlength="20" autocapitalize="characters">
+      <label for="a-tel">Teléfono usado al reservar <small>(opcional, ayuda a identificar la reserva)</small></label><input id="a-tel" name="telefono" type="tel" autocomplete="tel" maxlength="40">
+      <label for="a-msg">Comentario <small>(opcional)</small></label><textarea id="a-msg" name="mensaje" rows="3" maxlength="1000"></textarea>
+      <div id="a-ts" style="margin-top:12px"></div>
+      <button class="btn" id="a-enviar" type="submit">Enviar solicitud de arrepentimiento</button>
+      <p class="msg" id="a-msg-err" role="alert"></p>
+    </form>
+    <div id="a-ok" class="ok" hidden aria-live="polite"></div>
+  </section>
+
+  <section aria-labelledby="t-cons">
+    <h2 id="t-cons">Consultar una solicitud</h2>
+    <form id="f-cons" novalidate>
+      <label for="c-gestion">Número de gestión</label><input id="c-gestion" maxlength="30" autocapitalize="characters" placeholder="ARR-…">
+      <label for="c-email">Correo</label><input id="c-email" type="email" maxlength="120">
+      <button class="btn btn--ghost-dark" type="submit">Consultar</button>
+    </form>
+    <div id="c-res" aria-live="polite"></div>
+  </section>
+
+  <section id="politica" aria-labelledby="t-pol">
+    <h2 id="t-pol">Política de reservas y cancelación</h2>
+    <ul>
+      <li><strong>Seña del 50 %</strong> del total para confirmar la reserva. El <strong>50 % restante se paga al ingresar</strong>.</li>
+      <li><strong>Cancelación voluntaria</strong> por parte del huésped: la seña no se reintegra, salvo en los casos que la ley establece.</li>
+      <li><strong>No presentación:</strong> la seña no se reintegra, salvo en los casos que la ley establece.</li>
+      <li><strong>Derecho de arrepentimiento</strong> (contratación a distancia, Ley 24.240 art. 34 y Código Civil y Comercial arts. 1110 y siguientes): podés revocar la contratación dentro de los <strong>10 días corridos</strong> contados desde que la reserva quedó confirmada, siempre que lo comuniques con <strong>al menos 24 horas de anticipación</strong> a la fecha de ingreso. Si corresponde, te devolvemos el <strong>total abonado</strong>, sin costo para vos, por el mismo medio de pago.</li>
+      <li>Al enviar la solicitud recibís en el momento un <strong>número de gestión</strong> y una constancia con la fecha y hora. Te respondemos por correo y podés consultar el estado en esta página.</li>
+      <li>Si nosotros <strong>no podemos cumplir la reserva</strong> (por ejemplo, por una superposición de fechas) o hubo un <strong>cobro indebido</strong>, te devolvemos lo que corresponda.</li>
+      <li>Las devoluciones con Mercado Pago se informan como realizadas recién cuando Mercado Pago las confirma; el plazo para verlas en tu resumen depende de tu medio de pago.</li>
+    </ul>
+    <p><small>Ingreso de 15:00 a 18:00 · Salida hasta las 11:00 · Bajo Las Maravillas, Merlo, San Luis.</small></p>
+  </section>
+</main>
+<footer class="res__pie"><p>Casa Campo Las Maravillas · Bajo Las Maravillas, a 10 minutos de Villa de Merlo, San Luis</p></footer>
+<script src="js/arrepentimiento.js" defer></script>
+</body>
+</html>

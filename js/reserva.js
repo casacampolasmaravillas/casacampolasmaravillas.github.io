@@ -76,7 +76,10 @@
         <p>Cuando verifiquemos la acreditación, tu reserva se confirma y lo vas a ver en esta misma página.</p>${botonAyuda('Avisar que ya transferí')}</div>`;
     }
     if (v.estado === 'pago_verificado') acciones += '<p class="res__aviso">Recibimos tu seña y estamos haciendo una verificación final de disponibilidad. <b>Tu reserva todavía no está confirmada:</b> esta página se actualiza sola. Si por algún motivo no pudiéramos confirmarla, te devolvemos el 100 % de la seña.</p>';
-    if (v.estado === 'vencida' || v.estado === 'cancelada') acciones += `<p>${v.estado === 'vencida' ? 'No se acreditó la seña dentro del plazo y las fechas se liberaron.' : 'La reserva quedó sin efecto y las fechas se liberaron.'} Si las fechas siguen libres, podés reservarlas de nuevo con tus datos ya cargados.</p>
+    if (v.estado === 'cancelada' && v.devolucion) acciones += v.devolucion.estado === 'realizada'
+      ? `<p class="res__aviso">Aceptamos tu arrepentimiento. <b>Te devolvimos ${money(v.devolucion.monto)}</b> en Mercado Pago${v.devolucion.ejecutada_en ? ` el ${hora(v.devolucion.ejecutada_en)}` : ''}. Puede tardar unos días en verse en tu resumen.</p>`
+      : `<p class="res__aviso">Aceptamos tu arrepentimiento. <b>La devolución de ${money(v.devolucion.monto)} está en curso</b>: te avisamos cuando Mercado Pago la confirme.</p>`;
+    else if (v.estado === 'vencida' || v.estado === 'cancelada') acciones += `<p>${v.estado === 'vencida' ? 'No se acreditó la seña dentro del plazo y las fechas se liberaron.' : 'La reserva quedó sin efecto y las fechas se liberaron.'} Si las fechas siguen libres, podés reservarlas de nuevo con tus datos ya cargados.</p>
       <button type="button" class="btn" id="reintentar">Volver a intentar</button>`;
     if (v.estado === 'conflicto') acciones += (v.devolucion && v.devolucion.estado === 'realizada'
       ? `<p class="res__aviso">Recibimos tu pago, pero las fechas se ocuparon en otra plataforma antes de confirmarlas. <b>Te devolvimos el 100 % de la seña (${money(v.devolucion.monto)})</b> en Mercado Pago${v.devolucion.ejecutada_en ? ` el ${hora(v.devolucion.ejecutada_en)}` : ''}. Puede tardar unos días en verse en tu resumen.</p>`
@@ -122,6 +125,7 @@
           <button type="button" class="btn btn--sm btn--ghost-dark" id="imprimir">Imprimir o guardar el comprobante</button>
         </p>
         ${wa ? `<p class="comp__wa">${wa}</p>` : ''}
+        <p class="comp__pol"><small>Saldo al ingresar. Cancelación voluntaria o no presentación: la seña no se reintegra, salvo los casos legales. Derecho de arrepentimiento: 10 días corridos desde la contratación y al menos 24 h antes del ingreso, con el <a href="arrepentimiento.html">Botón de arrepentimiento</a>.</small></p>
       </section>`;
     }
 

@@ -18,10 +18,11 @@
 import {
   json, ErrorUsuario, leerJson, ahora, datosCasa, calendarioPublicado, validarEstadia, validarContacto, calcularPrecio,
   revisarDisponibilidad, claveDePruebaValida, verificarTurnstile, limitar, listaNoches, addDays, evento, generarOrden,
-  exigirModoPrueba, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
+  exigirModoPrueba, esProd, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
 } from './index.js';
 import { proveedorPara } from './disponibilidad.js';
 import { apiBloqueos, bloquesManuales } from './bloqueos.js';
+import { apiArrepentimientos } from './arrepentimiento.js';
 import { reservasPausadas, cambiarPausa, ejecutarDevolucion, devolverSiCorresponde, leerConfig, escribirConfig } from './operacion.js';
 
 const enc = new TextEncoder();
@@ -158,7 +159,7 @@ export async function iniciarReserva(req, env, ctx, cors) {
   // d) Pago. Mercado Pago sigue en modo prueba (doble traba). Si falla, la retención sigue y el huésped reintenta.
   r = await fila(env, id);
   if (medio === 'mercadopago') {
-    try { await exigirModoPrueba(env); await generarOrden(env, id, acceso); console.log('reserva: orden de Mercado Pago (prueba) creada', numero); }
+    try { await generarOrden(env, id, acceso); console.log('reserva: orden de Mercado Pago creada', numero, origen); }
     catch (err) {
       console.warn('reserva: orden de Mercado Pago NO generada', numero, err && err.codigo || '', String(err && err.message || err).slice(0, 160));
       await evento(env, id, 'orden_no_generada', { error: String(err && err.message || err).slice(0, 200) }).run();
@@ -229,7 +230,7 @@ export async function pagarMiReserva(req, env, cors) {
   if (!r) return json({ error: 'no_encontrado' }, 404, cors);
   if (r.medio_pago !== 'mercadopago' || !['bloqueo', 'pendiente_pago'].includes(r.estado)) throw new ErrorUsuario('estado_invalido', 'Esta reserva no admite un pago ahora.', 409);
   if (!(Date.parse(r.vence_en) > Date.now())) throw new ErrorUsuario('vencida', 'El plazo para pagar venció. Volvé a elegir las fechas.', 409);
-  if (r.estado === 'bloqueo') { await exigirModoPrueba(env); await generarOrden(env, r.id, await tokenAcceso(env, r.id)); }
+  if (r.estado === 'bloqueo') await generarOrden(env, r.id, await tokenAcceso(env, r.id));
   return json(await vistaHuesped(env, await fila(env, r.id)), 200, cors);
 }
 
@@ -240,12 +241,12 @@ export async function cancelarMiReserva(req, env, cors) {
   if (!r) return json({ error: 'no_encontrado' }, 404, cors);
   if (!['bloqueo', 'pendiente_pago'].includes(r.estado)) throw new ErrorUsuario('estado_invalido', 'Esta reserva ya no se puede liberar desde acá.', 409);
   if (r.mp_order_id && r.mp_order_id !== 'creando') {
-    const o = await mpFetch(env, `/v1/orders/${encodeURIComponent(r.mp_order_id)}`);
+    const o = await mpFetch(env, `/v1/orders/${encodeURIComponent(r.mp_order_id)}`, { prod: esProd(r) });
     const st = o.data && o.data.status, pagos = (o.data && o.data.transactions && o.data.transactions.payments) || [];
     if (!o.ok || st === 'processed' || st === 'processing' || pagos.some(p => p.status === 'processing' || p.status === 'processed')) {
       throw new ErrorUsuario('pago_en_curso', 'Hay un pago en curso o acreditado: no se pueden liberar las fechas. Esperá unos minutos.', 409);
     }
-    const c = await mpFetch(env, `/v1/orders/${encodeURIComponent(r.mp_order_id)}/cancel`, { method: 'POST', idempotencia: `cancelar-${r.mp_order_id}` });
+    const c = await mpFetch(env, `/v1/orders/${encodeURIComponent(r.mp_order_id)}/cancel`, { method: 'POST', idempotencia: `cancelar-${r.mp_order_id}`, prod: esProd(r) });
     if (!c.ok && c.status !== 409) throw new ErrorUsuario('mp_error', 'No pudimos cancelar el pago pendiente. Probá de nuevo en un momento.', 502);
   }
   await cancelarInterna(env, r.id, 'liberada_por_huesped');
@@ -270,7 +271,7 @@ export async function vistaHuesped(env, r) {
   let texto = TEXTO_ESTADO[r.estado] || r.estado;
   if (r.estado === 'bloqueo' && r.medio_pago === 'transferencia') texto = 'Fechas retenidas · esperando tu transferencia';
   if (rechazado) texto = 'Tu pago no se aprobó: podés intentar con otra tarjeta o medio';
-  if (r.estado === 'cancelada') texto = 'Liberaste las fechas: la reserva quedó sin efecto';
+  if (r.estado === 'cancelada') texto = r.excepcion === 'arrepentimiento' ? 'Reserva revocada por tu solicitud de arrepentimiento' : 'Liberaste las fechas: la reserva quedó sin efecto';
   const v = {
     numero: r.numero, estado: r.estado, estado_texto: texto, prueba: r.origen === 'prueba',
     ingreso: r.ingreso, salida: r.salida, noches: r.noches, adultos: r.adultos, menores: r.menores, huespedes: r.huespedes,
@@ -298,7 +299,7 @@ export async function vistaHuesped(env, r) {
     v.confirmacion = { confirmada_en: r.confirmada_en, direccion: casa.ubicacion && casa.ubicacion.direccion, mapa: casa.ubicacion && casa.ubicacion.mapa,
       coordenadas: casa.ubicacion && casa.ubicacion.coordenadas, zona: casa.ubicacion && casa.ubicacion.zona, saldo_al_ingresar: r.saldo, sena_acreditada: r.pagado };
   }
-  if (r.estado === 'conflicto') {
+  if (r.estado === 'conflicto' || (r.estado === 'cancelada' && r.excepcion === 'arrepentimiento')) {
     // Al huésped se le informa la devolución tal como está: "en curso" hasta que Mercado Pago la confirme.
     const dv = await env.DB.prepare("SELECT estado, monto, ejecutada_en FROM devoluciones WHERE reserva_id = ? AND estado <> 'descartada' ORDER BY id DESC LIMIT 1").bind(r.id).first();
     v.devolucion = dv ? { estado: dv.estado === 'realizada' ? 'realizada' : 'en_curso', monto: dv.monto, ejecutada_en: dv.ejecutada_en } : null;
@@ -540,7 +541,7 @@ export async function webhookGestor(req, env, token) {
 
 // Acciones del panel que mueven dinero o tocan órdenes de Mercado Pago. El Worker del panel NO tiene la credencial de
 // Mercado Pago: las delega al Worker público por un enlace interno entre Workers (service binding) con un secreto propio.
-const RUTA_CON_MP = /^\/api\/admin\/(devoluciones\/\d+\/ejecutar|reservas\/[0-9a-f-]{36}\/cancelar)$/;
+const RUTA_CON_MP = /^\/api\/admin\/(devoluciones\/\d+\/ejecutar|reservas\/[0-9a-f-]{36}\/cancelar|arrepentimientos\/\d+\/aceptar)$/;
 export const esRutaInternaMP = p => RUTA_CON_MP.test(p);
 
 export async function apiAdminReservas(req, env, url, quien) {
@@ -550,6 +551,7 @@ export async function apiAdminReservas(req, env, url, quien) {
       headers: { 'content-type': 'application/json', 'x-interno': env.INTERNO_SECRETO, 'x-interno-quien': quien } });
     return new Response(await r.text(), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', ...sinCache } });
   }
+  if (p.startsWith('/api/admin/arrepentimientos')) { const ra = await apiArrepentimientos(req, env, url, quien); if (ra) return ra; }
   if (p.startsWith('/api/admin/bloqueos')) { const rb = await apiBloqueos(req, env, url, quien); if (rb) return rb; }
   if (p === '/api/admin/resumen' && req.method === 'GET') return json(await resumen(env), 200, sinCache);
   if (p === '/api/admin/reservas' && req.method === 'GET') return json(await listarReservas(env, url.searchParams.get('vista') || 'activas'), 200, sinCache);
@@ -694,7 +696,7 @@ async function cancelarPorDueno(env, id, quien, body) {
   if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
   if (!['bloqueo', 'pendiente_pago'].includes(r.estado)) throw new ErrorUsuario('estado_invalido', `Solo se cancelan reservas sin seña acreditada (está "${r.estado}").`, 409);
   if (r.mp_order_id && r.mp_order_id !== 'creando') {
-    const c = await mpFetch(env, `/v1/orders/${encodeURIComponent(r.mp_order_id)}/cancel`, { method: 'POST', idempotencia: `cancelar-${r.mp_order_id}` });
+    const c = await mpFetch(env, `/v1/orders/${encodeURIComponent(r.mp_order_id)}/cancel`, { method: 'POST', idempotencia: `cancelar-${r.mp_order_id}`, prod: esProd(r) });
     if (!c.ok && c.status !== 409) throw new ErrorUsuario('mp_error', 'No se pudo cancelar la orden en Mercado Pago. Probá de nuevo.', 502);
   }
   await cancelarInterna(env, id, 'cancelada_por_duenos:' + quien + (body.motivo ? ' · ' + String(body.motivo).slice(0, 200) : ''));
