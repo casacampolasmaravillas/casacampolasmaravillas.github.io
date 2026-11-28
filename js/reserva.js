@@ -33,6 +33,7 @@
 
   function error(msg) {
     caja.innerHTML = `<h1 class="res__t">No encontramos tu reserva</h1><p>${esc(msg)}</p>
+      <p>Si perdiste el enlace de tu reserva, pedilo con «Necesito ayuda» indicando tu número de reserva, nombre y teléfono: te lo reenviamos después de verificar tu identidad.</p>
       <p class="res__acc"><a class="btn" href="./#reservar">Ver disponibilidad</a> ${API ? botonAyuda() : ''}</p>`;
   }
 
@@ -122,7 +123,7 @@
         <p class="comp__acc">
           ${c.mapa ? `<a class="btn btn--sm" href="${esc(c.mapa)}" target="_blank" rel="noopener">Ver en Google Maps</a>` : ''}
           ${co ? `<a class="btn btn--sm btn--ghost-dark" href="https://www.google.com/maps/dir/?api=1&amp;destination=${encodeURIComponent(co.lat + ',' + co.lng)}" target="_blank" rel="noopener">Cómo llegar</a>` : ''}
-          <button type="button" class="btn btn--sm btn--ghost-dark" id="imprimir">Imprimir o guardar el comprobante</button>
+          <button type="button" class="btn btn--sm btn--ghost-dark" id="imprimir">Descargar PDF o imprimir</button>
         </p>
         ${wa ? `<p class="comp__wa">${wa}</p>` : ''}
         <p class="comp__pol"><small>Saldo al ingresar. Cancelación voluntaria o no presentación: la seña no se reintegra, salvo los casos legales. Derecho de arrepentimiento: 10 días corridos desde la contratación y al menos 24 h antes del ingreso, con el <a href="arrepentimiento.html">Botón de arrepentimiento</a>.</small></p>
@@ -146,7 +147,8 @@
       </div>`}
       <div class="res__acciones">${acciones}</div>
       ${['vencida', 'cancelada'].includes(v.estado) ? '' : `<div class="res__guardar"><p><b>Guardá este enlace:</b> es tu acceso privado para ver el estado de la reserva y el comprobante.</p>
-        <button type="button" class="link" id="copiar-enlace">Copiar enlace</button></div>`}
+        <button type="button" class="link" id="copiar-enlace">Copiar enlace</button> · <a class="link" id="compartir-wa" href="https://wa.me/?text=${encodeURIComponent('Mi reserva en Casa Campo Las Maravillas (N° ' + v.numero + '): ' + location.href)}" target="_blank" rel="noopener">Compartir por WhatsApp</a>
+        <small>Es un enlace privado: compartilo solo con personas de tu confianza.</small></div>`}
       ${v.contacto_anfitrion ? '' : `<p class="res__ayuda">¿Algo no salió bien? ${botonAyuda()}</p>`}`;
 
     const g = $('#generar');

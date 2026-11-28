@@ -14,7 +14,7 @@ const v = o => Object.entries(o).flatMap(([k, x]) => ['--var', `${k}:${x}`]);
 
 // Servicios simulados: los usan los dos Workers.
 const SIM = 'http://127.0.0.1:8790';
-const COMUNES = { TARIFAS_DINAMICAS: 'false', MP_API_BASE: SIM, ORDEN_MIN_SEGUNDOS: 3, MP_GRACIA_SEG: 0, RECHAZO_GRACIA_SEG: 4, TURNSTILE_API_BASE: SIM, TURNSTILE_HOSTNAMES: 'localhost', TELEGRAM_API_BASE: SIM };
+const COMUNES = { INTERNO_SECRETO: 'secreto-interno-de-pruebas-0123456789abcdef', TARIFAS_DINAMICAS: 'false', MP_API_BASE: SIM, ORDEN_MIN_SEGUNDOS: 3, MP_GRACIA_SEG: 0, RECHAZO_GRACIA_SEG: 4, TURNSTILE_API_BASE: SIM, TURNSTILE_HOSTNAMES: 'localhost', TELEGRAM_API_BASE: SIM };
 const SMOOBU = { PROVEEDOR_DISPONIBILIDAD: 'smoobu', SMOOBU_API_BASE: SIM, SMOOBU_API_KEY: 'clave-smoobu-simulada', SMOOBU_API_SECRET: 'secreto-smoobu-simulado-0123456789',
   SMOOBU_APARTAMENTO_ID: 501, SMOOBU_WEBHOOK_TOKEN: 'token-webhook-gestor-simulado-0123456789abcdef', GESTOR_RECONCILIAR_CADA_MIN: 1, MODELO_CALENDARIO: 'gestor' };
 const baterias = [

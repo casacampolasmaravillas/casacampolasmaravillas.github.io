@@ -189,7 +189,16 @@ if (ESC === 'produccion') {
   ok((await mpResumen()).ordenes.filter(o => o.id === dA.mp_order_id).length === 1, 'una sola orden en Mercado Pago para esa reserva');
   ok((await admin(`/api/admin/arrepentimientos/${itB.id}/rechazar`, { respuesta: 'No pudimos identificar una reserva a tu nombre con esos datos.' })).status === 200 && (await consulta(B.gestion, 'otra@example.com')).estado === 'rechazada', '«No procede» con respuesta visible para el solicitante');
   ok((await reservar(FA)).status === 201, 'las fechas revocadas vuelven a estar disponibles');
-  const dp = await (await fetch(BASE + '/api/pruebas/mp-produccion')).json();
+  for (const ruta of ['/api/pruebas/mp-produccion', '/api/pruebas/huella-clave', '/api/pruebas/turnstile']) ok((await fetch(BASE + ruta)).status === 404, `diagnóstico ${ruta} sin autorización: no accesible`);
+  const dgp = await admin('/api/admin/diagnostico', {});
+  ok(dgp.status === 200 && dgp.mercado_pago && 'token_cargado' in dgp.mercado_pago && dgp.turnstile && 'configurado' in dgp.turnstile, 'el diagnóstico sigue disponible para administradores desde el panel');
+  const rE = await reservar(fechas(3)); const dE = await det(rE.numero);
+  const en = await admin(`/api/admin/reservas/${dE.id}/enlace`, {});
+  const tok = decodeURIComponent((en.enlace || '').split('#t=')[1] || '');
+  ok(en.status === 200 && tok.length >= 40 && (await mi(tok)).numero === rE.numero && tok === rE.acceso, 'recuperación: el panel entrega el mismo enlace privado del huésped (para reenviarlo tras verificar identidad)');
+  ok((await det(rE.numero)).eventos.includes('enlace_privado_entregado'), 'la entrega del enlace queda registrada en el historial');
+  ok((await mi(rE.acceso.slice(0, -2) + 'AA')).status === 404 && (await fetch(BASE + '/api/mi-reserva?n=' + rE.numero)).status === 404, 'nadie accede a un comprobante con el número de reserva o un enlace alterado');
+  const dp = await (await fetch(BASE + '/api/pruebas/mp-produccion', { headers: { 'x-clave-pruebas': CLAVE } })).json();
   ok((await admin('/api/admin/prueba-productiva', {})).status === 403, 'producción real: la prueba productiva está apagada (no se puede crear un cobro real)');
   ok(dp.token_cargado === false && dp.mp_modo === 'prueba' && dp.pagos_habilitados === false && !/APP_USR|TEST-/.test(JSON.stringify(dp)), 'producción: sin credenciales reales cargadas, cobros apagados y el diagnóstico no expone secretos');
   // f) Nada de esto toca los calendarios reales
@@ -359,7 +368,7 @@ if (ESC === 'ical') {
   ok(wr.status === 200 && dp2.estado === 'pago_verificado' && dp2.excepcion === 'prueba_productiva' && dp2.noches_retenidas === 0 && dp2.devoluciones.length === 1, 'webhook firmado con el secreto PRODUCTIVO → pago verificado; NO se confirma ninguna estadía y queda lista la devolución completa');
   const tgsP = await nuevosTg(tgP);
   ok(tgsP.some(t => /PRUEBA PRODUCTIVA/.test(t) && /No es una estadía/.test(t)) && !tgsP.some(t => /NUEVA RESERVA CONFIRMADA/.test(t)), 'Telegram de prueba productiva, sin aviso de reserva confirmada');
-  ok((await (await fetch(BASE + '/api/pruebas/mp-produccion')).json()).ultimo_webhook_productivo_valido, 'el diagnóstico registra que llegó un webhook productivo con firma válida');
+  ok((await (await fetch(BASE + '/api/pruebas/mp-produccion', { headers: { 'x-clave-pruebas': CLAVE } })).json()).ultimo_webhook_productivo_valido, 'el diagnóstico registra que llegó un webhook productivo con firma válida');
   const falsa = await fetch(`${BASE}/api/webhooks/mercadopago?data.id=${dp2.mp_order_id}&type=order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': reqId, 'x-signature': `ts=${tsW},v1=${'0'.repeat(64)}` }, body: '{}' });
   ok(falsa.status === 401, 'webhook con firma falsa: rechazado');
   // Simulación del panel de Mercado Pago: ID ficticio 123456, firma productiva y ts en milisegundos
@@ -367,11 +376,11 @@ if (ESC === 'ical') {
   const firmaS = crypto.createHmac('sha256', SECRETO_PROD).update(`id:123456;request-id:${reqS};ts:${tsMs};`).digest('hex');
   const sim = await fetch(`${BASE}/api/webhooks/mercadopago?data.id=123456&type=order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': reqS, 'x-signature': `ts=${tsMs},v1=${firmaS}` }, body: JSON.stringify({ action: 'order.processed', type: 'order', data: { id: '123456' } }) });
   await esperar(2000);
-  const dg = await (await fetch(BASE + '/api/pruebas/mp-produccion')).json();
+  const dg = await (await fetch(BASE + '/api/pruebas/mp-produccion', { headers: { 'x-clave-pruebas': CLAVE } })).json();
   ok(sim.status === 200 && dg.ultimo_webhook_intento.resultado === 'firma_valida' && dg.ultimo_webhook_intento.entorno === 'produccion' && dg.ultimo_webhook_intento.ts_digitos === 13, 'simulación con ID ficticio y marca de tiempo en milisegundos: 200, firma productiva válida');
   ok(dg.ultimo_webhook_procesado && dg.ultimo_webhook_procesado.resultado === 'orden_inexistente', 'el ID ficticio se consulta a Mercado Pago y NO se trata como pago (orden inexistente)');
   const mala = await fetch(`${BASE}/api/webhooks/mercadopago?data.id=123456&type=order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': reqS, 'x-signature': `ts=${tsMs},v1=${'a'.repeat(64)}` }, body: '{}' });
-  const dg2 = await (await fetch(BASE + '/api/pruebas/mp-produccion')).json();
+  const dg2 = await (await fetch(BASE + '/api/pruebas/mp-produccion', { headers: { 'x-clave-pruebas': CLAVE } })).json();
   ok(mala.status === 401 && dg2.ultimo_webhook_intento.resultado === 'rechazado_401' && dg2.ultimo_webhook_intento.por_secreto.produccion === 'firma_no_coincide' && !JSON.stringify(dg2).includes('secreto-webhook'), 'firma incorrecta: 401 y el diagnóstico dice por qué, sin mostrar secretos');
   const devP = (await admin('/api/admin/resumen')).devoluciones.find(x => x.numero === pp.numero);
   ok((await admin(`/api/admin/devoluciones/${devP.id}/ejecutar`, {})).status === 200 && (await det(pp.numero)).devoluciones[0].estado === 'realizada', 'devolución completa ejecutada y verificada en Mercado Pago');

@@ -5,6 +5,7 @@
 //  4) le pregunta a Cloudflare, a través del Worker, si el secreto es válido;
 //  5) vacía el portapapeles.
 // Uso (desde reservas/):  node scripts-locales/cargar-secreto-turnstile.mjs
+// La verificación final consulta un diagnóstico protegido: definí CLAVE_PRUEBAS en la terminal o revisá el resultado en Panel → Sistema → Diagnóstico.
 import { spawn } from 'node:child_process';
 
 const API = 'https://reservas-casacampo.reservas-casacampo.workers.dev';
@@ -35,7 +36,7 @@ console.log('Portapapeles vaciado.');
 let t = null;
 for (let i = 0; i < 20; i++) {
   await esperar(3000);
-  t = await (await fetch(API + '/api/pruebas/turnstile', { cache: 'no-store' })).json();
+  t = await (await fetch(API + '/api/pruebas/turnstile', { cache: 'no-store', headers: process.env.CLAVE_PRUEBAS ? { 'x-clave-pruebas': process.env.CLAVE_PRUEBAS } : {} })).json();
   if (t.largo === secreto.length && t.secreto_valido) break;
 }
 console.log(`Servidor: ${t.largo} caracteres · Cloudflare responde: ${(t.cloudflare || []).join(', ')}`);

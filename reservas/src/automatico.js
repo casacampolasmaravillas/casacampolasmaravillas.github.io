@@ -18,7 +18,7 @@
 import {
   json, ErrorUsuario, leerJson, ahora, datosCasa, calendarioPublicado, validarEstadia, validarContacto, calcularPrecio,
   revisarDisponibilidad, claveDePruebaValida, verificarTurnstile, limitar, listaNoches, addDays, evento, generarOrden,
-  exigirModoPrueba, esProd, esPruebaProductiva, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
+  exigirModoPrueba, esProd, esPruebaProductiva, diagnosticoProduccion, diagnosticoTurnstile, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
 } from './index.js';
 import { proveedorPara } from './disponibilidad.js';
 import { apiBloqueos, bloquesManuales } from './bloqueos.js';
@@ -592,15 +592,29 @@ export async function webhookGestor(req, env, token) {
 
 // Acciones del panel que mueven dinero o tocan órdenes de Mercado Pago. El Worker del panel NO tiene la credencial de
 // Mercado Pago: las delega al Worker público por un enlace interno entre Workers (service binding) con un secreto propio.
-const RUTA_CON_MP = /^\/api\/admin\/(devoluciones\/\d+\/ejecutar|reservas\/[0-9a-f-]{36}\/cancelar|arrepentimientos\/\d+\/aceptar|prueba-productiva)$/;
+const RUTA_CON_MP = /^\/api\/admin\/(devoluciones\/\d+\/ejecutar|reservas\/[0-9a-f-]{36}\/(cancelar|enlace)|arrepentimientos\/\d+\/aceptar|prueba-productiva|diagnostico)$/;
 export const esRutaInternaMP = p => RUTA_CON_MP.test(p);
 
 export async function apiAdminReservas(req, env, url, quien) {
+  let m;
   const p = url.pathname, sinCache = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
   if (RUTA_CON_MP.test(p) && req.method === 'POST' && !env.MP_ACCESS_TOKEN && env.PUBLICO && env.INTERNO_SECRETO) {
     const r = await env.PUBLICO.fetch('https://interno' + p, { method: 'POST', body: await req.text(),
       headers: { 'content-type': 'application/json', 'x-interno': env.INTERNO_SECRETO, 'x-interno-quien': quien } });
     return new Response(await r.text(), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', ...sinCache } });
+  }
+  if (p === '/api/admin/diagnostico' && req.method === 'POST') {
+    // Diagnóstico de Mercado Pago y Turnstile solo para administradores. Lo calcula el Worker que tiene las credenciales
+    // (en producción el panel lo delega al Worker público por el enlace interno, como las devoluciones).
+    return json({ mercado_pago: await diagnosticoProduccion(env), turnstile: await diagnosticoTurnstile(env) }, 200, sinCache);
+  }
+  m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})\/enlace$/);
+  if (m && req.method === 'POST') {
+    // Recuperación del comprobante: los dueños verifican la identidad y reenvían el enlace privado (queda registrado).
+    const r = await fila(env, m[1]);
+    if (!r || !r.numero) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
+    await evento(env, r.id, 'enlace_privado_entregado', { por: quien }).run();
+    return json({ numero: r.numero, nombre: r.nombre, enlace: `${env.SITE_URL.replace(/\/$/, '')}/reserva.html#t=${encodeURIComponent(await tokenAcceso(env, r.id))}` }, 200, sinCache);
   }
   if (p === '/api/admin/prueba-productiva' && req.method === 'POST') return json(await crearPruebaProductiva(env, quien), 200, sinCache);
   if (p.startsWith('/api/admin/tarifas')) { const rt = await apiTarifas(req, env, url, quien); if (rt) return rt; }
@@ -608,7 +622,7 @@ export async function apiAdminReservas(req, env, url, quien) {
   if (p.startsWith('/api/admin/bloqueos')) { const rb = await apiBloqueos(req, env, url, quien); if (rb) return rb; }
   if (p === '/api/admin/resumen' && req.method === 'GET') return json(await resumen(env), 200, sinCache);
   if (p === '/api/admin/reservas' && req.method === 'GET') return json(await listarReservas(env, url.searchParams.get('vista') || 'activas'), 200, sinCache);
-  let m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})$/);
+  m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})$/);
   if (m && req.method === 'GET') return json(await detalleReserva(env, m[1]), 200, sinCache);
   m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})\/(acreditar-transferencia|confirmar|cancelar|resolver|bloqueo|reportar-conflicto)$/);
   if (m && req.method === 'POST') {

@@ -304,6 +304,7 @@
         <li>Ingreso de 15:00 a 18:00 · Salida hasta las 11:00.</li>
       </ul>
       <label class="check"><input type="checkbox" name="acepto" required> Leí y acepto las condiciones de la reserva</label>
+      <p class="small enlace-privacidad" hidden>Tus datos se usan solo para gestionar la reserva. <a href="privacidad.html">Política de privacidad</a>.</p>
     </div>
     <div class="form__ts" id="ts" hidden></div>
     <p class="form__err" id="form-err" role="alert"></p>
@@ -373,10 +374,14 @@
     <details><summary>¿Para cuántas personas es la casa?</summary><p>Para hasta 11 huéspedes, así que es una buena opción para grupos de 10 personas o familias grandes. Hay 3 dormitorios con 1 cama doble y 1 individual cada uno, y un sofá cama en el living.</p></details>
     <details><summary>¿Cuánto cuesta?</summary><p>Se cobra por noche la casa completa. El precio depende de la fecha (temporada, fines de semana y fechas especiales como Navidad, Carnaval o Semana Santa) y de la cantidad de huéspedes. Elegí tus fechas en el calendario y vas a ver el precio final total, la seña del 50 % y el saldo antes de reservar: no se agregan recargos después.</p></details>
     <details><summary>¿Cuál es la estadía mínima?</summary><p>2 noches.</p></details>
-    <details><summary>¿Cómo reservo?</summary><p>Elegí fechas y cantidad de huéspedes en el calendario, completá tus datos y envianos la solicitud por WhatsApp. No hace falta crear ninguna cuenta.</p></details>
-    <details><summary>¿Cómo se confirma la reserva?</summary><p>Con una seña del 50 % por transferencia. La reserva queda confirmada cuando la seña está acreditada y te lo confirmamos.</p></details>
+    <details data-solo-modo="whatsapp solicitud"><summary>¿Cómo reservo?</summary><p>Elegí fechas y cantidad de huéspedes en el calendario, completá tus datos y envianos la solicitud por WhatsApp. No hace falta crear ninguna cuenta.</p></details>
+    <details data-solo-modo="whatsapp solicitud"><summary>¿Cómo se confirma la reserva?</summary><p>Con una seña del 50 % por transferencia. La reserva queda confirmada cuando la seña está acreditada y te lo confirmamos.</p></details>
+    <details data-solo-modo="instantanea" hidden><summary>¿Cómo reservo?</summary><p>Elegí las fechas y la cantidad de huéspedes en el calendario: vas a ver el precio total final de tu estadía. Completá tus datos y pagá la seña del 50 % con Mercado Pago. No hace falta crear ninguna cuenta.</p></details>
+    <details data-solo-modo="instantanea" hidden><summary>¿Cómo se confirma la reserva?</summary><p>Se confirma sola cuando nuestro sistema verifica con Mercado Pago que la seña se acreditó y que las fechas siguen disponibles. En ese momento ves el comprobante en tu enlace privado. Si por algún motivo no pudiéramos confirmarla, te devolvemos el 100 % de lo pagado.</p></details>
+    <details data-solo-modo="instantanea" hidden><summary>¿Cuánto tiempo me guardan las fechas?</summary><p>Mientras pagás la seña, tus fechas quedan retenidas por unos minutos (el tiempo exacto se muestra en pantalla). Si el pago no se completa en ese plazo, se liberan.</p></details>
+    <details data-solo-modo="instantanea" hidden><summary>¿Dónde veo mi comprobante?</summary><p>En tu enlace privado de la reserva: podés verlo, guardarlo como PDF, copiar el enlace o compartirlo por WhatsApp. Si lo perdés, pedilo con «Necesito ayuda» y te lo reenviamos después de verificar tu identidad.</p></details>
     <details><summary>¿Cuándo pago el resto?</summary><p>El 50 % restante se abona al ingresar a la casa.</p></details>
-    <details><summary>¿Cuánto tiempo me guardan las fechas?</summary><p>Si todavía no abonaste la seña, tus fechas quedan con preferencia por 48 horas. Después se liberan.</p></details>
+    <details data-solo-modo="whatsapp solicitud"><summary>¿Cuánto tiempo me guardan las fechas?</summary><p>Si todavía no abonaste la seña, tus fechas quedan con preferencia por 48 horas. Después se liberan.</p></details>
     <details><summary>¿Qué pasa si necesito cancelar?</summary><p>Si cancelás por decisión propia o no te presentás, la seña no se reintegra, salvo en los casos que la ley establece. Si reservaste a distancia (web o WhatsApp) tenés <strong>derecho de arrepentimiento</strong>: podés revocar la contratación dentro de los 10 días corridos, avisando con al menos 24 horas de anticipación al ingreso, y te devolvemos el total abonado. Se hace con el <a href="arrepentimiento.html">Botón de arrepentimiento</a>. Si nosotros no podemos cumplir la reserva o hubo un cobro indebido, te devolvemos lo que corresponda.</p></details>
     <details><summary>¿A qué hora se ingresa y se sale?</summary><p>El ingreso es de 15:00 a 18:00 y la salida, hasta las 11:00.</p></details>
     <details><summary>¿Incluye ropa de cama y toallas?</summary><p>Sí. La ropa de cama, las toallas y los toallones están incluidos.</p></details>
@@ -405,7 +410,8 @@
   <p><strong>Casa Campo Las Maravillas</strong> · Bajo Las Maravillas, Merlo, San Luis</p>
   <p class="small">Reservas directas con los dueños · <a href="data/casa.json">Información de la casa (JSON)</a></p>
   <p><a class="foot__arrep" href="arrepentimiento.html">BOTÓN DE ARREPENTIMIENTO</a> · <a href="arrepentimiento.html#politica">Política de cancelación</a></p>
-  <p class="small">Atención al consumidor (consultas y reclamos): responsable Gonzalo Amir Biassi · WhatsApp <a href="https://wa.me/5492664546558">+54 9 266 454-6558</a> · <a href="arrepentimiento.html#atencion">más canales</a> · lunes a viernes de 9:00 a 17:00.</p>
+  <p class="small">Atención al consumidor: recibimos solicitudes y reclamos las 24 horas a través de nuestra página web. La atención personalizada se brinda de lunes a viernes, de 9:00 a 17:00 h · Responsable: Gonzalo Amir Biassi · WhatsApp <a href="https://wa.me/5492664546558">+54 9 266 454-6558</a> · <a href="arrepentimiento.html#atencion">más canales</a></p>
+  <p class="small enlace-privacidad" hidden><a href="privacidad.html">Política de privacidad</a></p>
 </footer>
 
 <a class="fab" href="https://wa.me/5492664546558?text=Hola!%20Quiero%20consultar%20por%20Casa%20Campo%20Las%20Maravillas." target="_blank" rel="noopener" aria-label="Escribir por WhatsApp">
@@ -413,7 +419,7 @@
 </a>
 
 <div class="mbar" id="mbar">
-  <div><b id="mbar-price">Desde $200.000</b><small>por noche · casa completa</small></div>
+  <div><b id="mbar-price">Precio según fecha</b><small>por noche · casa completa</small></div>
   <a href="#reservar" class="btn btn--sm">Reservar</a>
 </div>
 

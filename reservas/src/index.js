@@ -54,6 +54,7 @@ export default {
       if (url.pathname === '/api/tarifas' && req.method === 'GET') { const t = await cargarTarifas(env); return json(t ? { dinamicas: true, ...resumenPublico(t) } : { dinamicas: false }, 200, { ...cors, 'cache-control': 'public, max-age=60' }); }
       if (url.pathname === '/api/arrepentimiento' && req.method === 'POST') return await solicitarArrepentimiento(req, env, cors);
       if (url.pathname === '/api/arrepentimiento/consulta' && req.method === 'POST') return await consultarArrepentimiento(req, env, cors);
+      if (/^\/api\/pruebas\/(mp-produccion|huella-clave|turnstile)$/.test(url.pathname) && !(await claveDePruebaValida(req, env)) && !secretoInternoValido(req, env)) return json({ error: 'no_encontrado' }, 404, cors);
       if (url.pathname === '/api/pruebas/mp-produccion' && req.method === 'GET') return json(await diagnosticoProduccion(env), 200, { ...cors, 'cache-control': 'no-store' });
       if (url.pathname === '/api/cotizar' && req.method === 'POST') {
         const esPrueba = await claveDePruebaValida(req, env);
@@ -1399,5 +1400,5 @@ export const _internos = { precioPorNoche, listaNoches, nochesEntre, fechaValida
 export {
   json, ErrorUsuario, leerJson, ahora, datosCasa, calendarioPublicado, validarEstadia, validarContacto, calcularPrecio,
   revisarDisponibilidad, claveDePruebaValida, verificarTurnstile, limitar, listaNoches, addDays, evento, generarOrden,
-  exigirModoPrueba, exigirModoPago, esProd, esPruebaProductiva, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
+  exigirModoPrueba, exigirModoPago, esProd, esPruebaProductiva, diagnosticoProduccion, diagnosticoTurnstile, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
 };

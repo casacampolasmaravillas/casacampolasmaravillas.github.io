@@ -6,6 +6,7 @@
 // Cada valor se lee del PORTAPAPELES (nunca se escribe en pantalla, archivos ni historial), se controla el formato,
 // se le pasa a Wrangler por la entrada estándar y se confirma comparando una huella con la que calcula el servidor.
 // Uso (desde reservas/):  node scripts-locales/cargar-credenciales-mp-produccion.mjs
+// La verificación final consulta un diagnóstico protegido: definí CLAVE_PRUEBAS en la terminal o revisá el resultado en Panel → Sistema → Diagnóstico.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import readline from 'node:readline/promises';
@@ -52,7 +53,7 @@ console.log('Comprobando con el servidor (sin enviar ni mostrar secretos)…');
 let d = null;
 for (let i = 0; i < 20; i++) {
   await esperar(3000);
-  d = await (await fetch(API + '/api/pruebas/mp-produccion', { cache: 'no-store' })).json().catch(() => null);
+  d = await (await fetch(API + '/api/pruebas/mp-produccion', { cache: 'no-store', headers: process.env.CLAVE_PRUEBAS ? { 'x-clave-pruebas': process.env.CLAVE_PRUEBAS } : {} })).json().catch(() => null);
   const okT = !huellasLocales.MP_ACCESS_TOKEN_PROD || d?.token_huella === huellasLocales.MP_ACCESS_TOKEN_PROD;
   const okW = !huellasLocales.MP_WEBHOOK_SECRET_PROD || d?.webhook_secreto_huella === huellasLocales.MP_WEBHOOK_SECRET_PROD;
   if (d && okT && okW) break;

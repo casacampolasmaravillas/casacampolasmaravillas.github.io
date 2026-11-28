@@ -4,6 +4,7 @@
 //  3) espera a que el servidor la tenga y comprueba que la RECONOCE (y que longitud y huella coinciden);
 //  4) la deja en el portapapeles de Windows para pegarla UNA vez en diagnostico.html.
 // Uso (desde reservas/):  node scripts-locales/cargar-clave-pruebas.mjs
+// La verificación final consulta un diagnóstico protegido: definí CLAVE_PRUEBAS en la terminal o revisá el resultado en Panel → Sistema → Diagnóstico.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 
@@ -25,7 +26,7 @@ console.log(/Success/.test(out) ? 'Wrangler: secreto cargado en "reservas-casaca
 let h = null, reconoce = false;
 for (let i = 0; i < 20 && !reconoce; i++) {
   await esperar(3000);
-  h = await (await fetch(API + '/api/pruebas/huella-clave', { cache: 'no-store' })).json();
+  h = await (await fetch(API + '/api/pruebas/huella-clave', { cache: 'no-store', headers: process.env.CLAVE_PRUEBAS ? { 'x-clave-pruebas': process.env.CLAVE_PRUEBAS } : {} })).json();
   const s = await (await fetch(API + '/api/salud', { headers: { 'x-clave-pruebas': clave }, cache: 'no-store' })).json();
   reconoce = s.modo_reserva === 'instantanea';
 }

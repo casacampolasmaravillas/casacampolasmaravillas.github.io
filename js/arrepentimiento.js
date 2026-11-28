@@ -31,7 +31,7 @@
       f.hidden = true;
       const ok = $('#a-ok'); ok.hidden = false;
       ok.innerHTML = `<h3>Solicitud recibida</h3><p><b>Número de gestión: ${esc(r.d.gestion)}</b></p><p>Fecha y hora: ${esc(r.d.recibida_texto)} (Argentina)</p><p>${esc(r.d.constancia)}</p>
-        <p><button type="button" class="btn btn--sm btn--ghost-dark" onclick="window.print()">Imprimir o guardar la constancia</button></p>`;
+        <p><button type="button" class="btn btn--sm btn--ghost-dark" onclick="window.print()">Descargar constancia (PDF) o imprimir</button></p>`;
       $('#c-gestion').value = r.d.gestion; $('#c-email').value = f.email.value;
     } catch (x) {
       err(x.message === 'Failed to fetch' ? 'No pudimos conectarnos. Revisá tu conexión y probá de nuevo.' : x.message);
@@ -48,6 +48,7 @@
     const d = r.d, dv = d.devolucion;
     out.innerHTML = `<div class="ok"><p><b>${esc(d.gestion)}</b> · recibida el ${esc(d.recibida_texto)}</p><p>Estado: <b>${esc(d.estado_texto)}</b></p>
       ${d.respuesta ? `<p>Respuesta: ${esc(d.respuesta)}</p>` : '<p>La estamos evaluando: te respondemos por correo.</p>'}
-      ${dv ? `<p>Devolución de ${money(dv.monto)}: <b>${dv.estado === 'realizada' ? 'realizada (confirmada por Mercado Pago)' : 'en curso'}</b></p>` : ''}</div>`;
+      ${dv ? `<p>Devolución de ${money(dv.monto)}: <b>${dv.estado === 'realizada' ? 'realizada (confirmada por Mercado Pago)' : 'en curso'}</b></p>` : ''}
+      <p><button type="button" class="btn btn--sm btn--ghost-dark" onclick="window.print()">Descargar constancia (PDF) o imprimir</button></p></div>`;
   });
 })();

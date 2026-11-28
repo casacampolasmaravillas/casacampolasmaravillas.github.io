@@ -118,12 +118,13 @@
 
   const today = iso(new Date());
   let maxDate = (() => { const d = new Date(); d.setMonth(d.getMonth() + 18); return iso(d); })();
-  let minVenta = '', TAR = null; // tarifas dinámicas del servidor (ventana de venta y precio «desde»)
+  let minVenta = '', TAR = null;
+  const dinamico = () => !!(TAR || (CASA && CASA.tarifas_dinamicas)); // precios por fecha: los calcula el servidor // tarifas dinámicas del servidor (ventana de venta y precio «desde»)
   const st = { in: null, out: null, adultos: 2, menores: 0, view: new Date(new Date().getFullYear(), new Date().getMonth(), 1) };
   let CASA = null, busy = new Set(), MAX = 11, MIN_N = 2, SENA = 50;
 
   function pricePerNight(g) {
-    if (TAR) return null; // con tarifas dinámicas el precio depende de cada noche: lo calcula el servidor
+    if (dinamico()) return null; // con tarifas dinámicas el precio depende de cada noche: lo calcula el servidor
     const t = CASA.tarifas.por_huespedes;
     for (const k of Object.keys(t)) {
       const [a, b] = k.split('-').map(Number);
@@ -195,7 +196,7 @@
       const desdeTxt = TAR && TAR.desde && TAR.desde[guests()] ? `<p class="quote__grupo">Para ${guests()} ${guests() === 1 ? 'huésped' : 'huéspedes'}: desde <b>${money(TAR.desde[guests()])}</b> por noche · casa completa. El precio varía según la fecha; elegí tus fechas para ver el total final.</p>` : '';
       const vacio = `<p class="quote__empty">${st.in ? `Ingreso: <b>${fmtDate(st.in)}</b>. Elegí la fecha de salida.` : 'Elegí la fecha de ingreso y de salida para ver el precio de tu estadía.'}</p>`;
       // Modo actual (WhatsApp): exactamente como hoy. Modos nuevos: la tarifa del grupo elegido destacada y las demás en un desplegable.
-      q.innerHTML = TAR ? vacio + desdeTxt : modoWeb() === 'whatsapp'
+      q.innerHTML = dinamico() ? vacio + desdeTxt : modoWeb() === 'whatsapp'
         ? vacio + (tabla ? `<p class="rates__t">Precio por noche · casa completa</p><ul class="rates">${tabla}</ul>` : '')
         : vacio + (p != null ? `<p class="quote__grupo">Para ${guests()} ${guests() === 1 ? 'huésped' : 'huéspedes'}: <b>${money(p)}</b> por noche · casa completa</p>` : '')
           + (tabla ? `<details class="rates__det"><summary>Ver tarifas según cantidad de huéspedes</summary><ul class="rates">${tabla}</ul></details>` : '');
@@ -203,7 +204,7 @@
     }
     const n = nightsBetween(st.in, st.out), g = guests(), p = pricePerNight(g);
     const dates = `<div class="quote__dates"><div><small>Ingreso</small><b>${fmtDate(st.in)}</b></div><div><small>Salida</small><b>${fmtDate(st.out)}</b></div></div>`;
-    if (p == null && TAR) {
+    if (p == null && dinamico()) {
       q.innerHTML = dates + `<div id="quote-filas"><p class="quote__empty">Calculando el precio final…</p></div><p class="quote__srv" id="quote-srv" role="status"></p>`;
     } else if (p == null) {
       q.innerHTML = dates + '<p class="quote__empty">Consultá el precio para esta cantidad de huéspedes.</p>';
@@ -218,7 +219,7 @@
   }
   function filas(p, n, total, sena, saldo, desc) {
     const g = guests();
-    return `<div class="qrow"><span>${TAR ? `${n} noches (tarifa según la fecha)` : `${money(p)} × ${n} noches`}</span><span>${money(total)}</span></div>
+    return `<div class="qrow"><span>${dinamico() ? `${n} noches (tarifa según la fecha)` : `${money(p)} × ${n} noches`}</span><span>${money(total)}</span></div>
       ${desc ? `<div class="qrow"><span>Precio directo: ${desc.pct} % menos que en ${desc.plataforma}</span><span></span></div>` : ''}
       <div class="qrow"><span>${g} ${g === 1 ? 'huésped' : 'huéspedes'}</span><span>casa completa</span></div>
       <div class="qrow qrow--total"><span>Total</span><span>${money(total)}</span></div>
@@ -265,7 +266,7 @@
         : 'No pudimos verificar la disponibilidad en este momento. Podés continuar: la verificamos de nuevo antes de cobrar.';
       return;
     }
-    if ((error || !data) && TAR && $('#quote-filas')) $('#quote-filas').innerHTML = `<p class="quote__empty">${error && error !== 'red' && error !== 'error' && error !== 'limite' ? error : 'No pudimos calcular el precio en este momento. Consultanos por WhatsApp.'}</p>`;
+    if ((error || !data) && dinamico() && $('#quote-filas')) $('#quote-filas').innerHTML = `<p class="quote__empty">${error && error !== 'red' && error !== 'error' && error !== 'limite' ? error : 'No pudimos calcular el precio en este momento. Consultanos por WhatsApp.'}</p>`;
     if (error || !data) {
       el.className = 'quote__srv quote__srv--neutral';
       el.textContent = 'Disponibilidad pendiente de confirmación. ' + (error === 'limite'
@@ -606,7 +607,7 @@
     // Turnstile: estado del widget en esta página y validez del secreto en el servidor (sin mostrar tokens ni claves)
     fila('Turnstile (esta página)', tsWidget === null ? 'sin cargar todavía (se carga al abrir el formulario)' : `${tsToken ? '✅ verificación completa' : '⏳ esperando verificación'}${tsEstado && tsEstado !== 'ok' ? ' · último evento: ' + esc(tsEstado) : ''}`);
     try {
-      const t = await (await fetch(CASA.api_reservas.replace(/\/$/, '') + '/api/pruebas/turnstile', { cache: 'no-store' })).json();
+      const t = await (await fetch(CASA.api_reservas.replace(/\/$/, '') + '/api/pruebas/turnstile', { cache: 'no-store', headers: clavePrueba() ? { 'x-clave-pruebas': clavePrueba() } : {} })).json();
       fila('Turnstile (servidor)', !t.configurado ? '❌ TURNSTILE_SECRET no está cargado' : t.secreto_valido ? `✅ Cloudflare acepta el secreto (${t.largo} caracteres)` : `❌ Cloudflare RECHAZA el secreto: ${esc((t.cloudflare || []).join(', '))} (${t.largo} caracteres${t.empieza_con_0x ? '' : ', no empieza con 0x'}${t.espacios_o_saltos ? ', con espacios o saltos' : ''})`);
     } catch { }
     // 6) Errores y solicitudes fallidas
@@ -725,7 +726,7 @@
     ];
     if (p != null) {
       const total = srvOk ? SRV.data.total : p * n, sena = srvOk ? SRV.data.sena : total * SENA / 100;
-      lines.push(`• Total: ${money(total)} (${TAR ? 'tarifa según la fecha' : money(p) + ' por noche'})`, `• Seña ${SENA} %: ${money(sena)}`);
+      lines.push(`• Total: ${money(total)} (${dinamico() ? 'tarifa según la fecha' : money(p) + ' por noche'})`, `• Seña ${SENA} %: ${money(sena)}`);
       $('#pay-amount').textContent = money(sena);
     } else { lines.push('• Precio: a consultar'); $('#pay-amount').textContent = 'el 50 % del total'; }
     lines.push('', `Nombre: ${nombre}`, `Teléfono: ${tel}`);
@@ -797,12 +798,13 @@
     }
     $('#alias').textContent = data.reserva.pago.alias;
     if (data.contacto.tiktok_url) $('#tiktok').href = data.contacto.tiktok_url;
-    const min = Math.min(...Object.values(data.tarifas.por_huespedes));
-    $('#mbar-price').textContent = 'Desde ' + money(min);
+    if (!data.tarifas_dinamicas) $('#mbar-price').textContent = 'Desde ' + money(Math.min(...Object.values(data.tarifas.por_huespedes)));
     // El modo prueba se activa ANTES de dibujar: así el botón y la cotización ya nacen en el modo correcto
     // (antes, la primera vez que se ingresaba la clave, se dibujaban en modo WhatsApp).
     activarModoPrueba();
     prepararModoAutomatico();
+    // Textos que dependen del modo vigente (WhatsApp hoy; reserva automática cuando se active)
+    document.querySelectorAll('[data-solo-modo]').forEach(el => { el.hidden = !el.dataset.soloModo.split(' ').includes(modoWeb()); });
     renderCal(); renderGuests();
     if (data.api_reservas && data.cotizacion_en_linea) {
       fetch(data.api_reservas.replace(/\/$/, '') + '/api/tarifas', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(t => {
