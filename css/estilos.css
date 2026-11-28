@@ -199,6 +199,24 @@ h4 { margin: 0 0 .5rem; font-size: 1rem; }
 .medio input { width: 20px; height: 20px; margin-top: .15rem; accent-color: var(--sage); flex: none; }
 .medio span { display: flex; flex-direction: column; }
 .medio small { color: var(--muted); font-size: .85rem; }
+/* «Necesito ayuda» (ventana) */
+.ayuda { position: fixed; inset: 0; z-index: 10000; background: rgba(30,28,24,.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ayuda__caja { position: relative; background: var(--card); border-radius: var(--r); box-shadow: var(--shadow); padding: 1.5rem; width: 100%; max-width: 460px; max-height: 92vh; overflow: auto; display: grid; gap: .8rem; }
+.ayuda__caja h3 { margin: 0; }
+.ayuda__caja label { display: flex; flex-direction: column; gap: .3rem; font-weight: 500; font-size: .95rem; }
+.ayuda__caja input, .ayuda__caja textarea { font: inherit; padding: .65rem .75rem; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; }
+.ayuda__txt, .ayuda__num { margin: 0; color: var(--muted); font-size: .95rem; }
+.ayuda__x { position: absolute; top: .4rem; right: .6rem; border: 0; background: none; font-size: 1.6rem; line-height: 1; cursor: pointer; color: var(--muted); }
+.ayuda__err { color: var(--terra-d); margin: 0; min-height: 1.1em; font-size: .9rem; }
+.ayuda__ts { min-height: 65px; }
+.btn-ayuda { background: none; border: 1.5px solid var(--line); color: var(--ink); }
+/* Pasos del recorrido de reserva (modo automático) */
+.pasos { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: .4rem; padding: 0; margin: 0 0 1.4rem; counter-reset: paso; }
+.pasos li { position: relative; padding-top: 1.9rem; text-align: center; font-size: .82rem; color: var(--muted); line-height: 1.25; }
+.pasos li::before { counter-increment: paso; content: counter(paso); position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 1.6rem; height: 1.6rem; line-height: 1.6rem; border-radius: 50%; background: var(--busy); color: var(--muted); font-weight: 700; }
+.pasos li.hecho::before { content: "✓"; background: var(--sage); color: #fff; }
+.pasos li.actual { color: var(--ink); font-weight: 700; }
+.pasos li.actual::before { background: var(--terra); color: #fff; }
 /* Página privada de la reserva (reserva.html) */
 .pag-reserva { background: var(--bg); }
 .pag-reserva .nav { position: sticky; }
@@ -236,7 +254,30 @@ h4 { margin: 0 0 .5rem; font-size: 1rem; }
 .res__ayuda { margin: 1.2rem 0 0; font-size: .92rem; color: var(--muted); }
 .res__cargando { color: var(--muted); margin: 0; }
 .res__pie { text-align: center; color: var(--muted); font-size: .85rem; padding: 1rem 16px 2rem; }
+.res__sub { color: var(--muted); margin: 0 0 1.2rem; }
+.res__resumen em { display: block; font-style: normal; font-size: .82rem; color: var(--muted); }
+.res__pasos4 { margin-bottom: 1.2rem; }
+/* Comprobante profesional */
+.comp { border: 1.5px solid var(--line); border-radius: 14px; overflow: hidden; margin: 0 0 1.2rem; background: var(--card); }
+.comp__cab { display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; background: var(--sage); color: #fff; padding: 1rem 1.2rem; }
+.comp__cab small { display: block; opacity: .85; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; }
+.comp__cab b { font-size: 1.25rem; letter-spacing: .02em; }
+.comp__sello { background: #fff; color: var(--sage-d); font-weight: 700; border-radius: 99px; padding: .3rem .8rem; font-size: .88rem; }
+.comp__datos { display: grid; grid-template-columns: 1fr 1fr; margin: 0; }
+.comp__datos > div { padding: .8rem 1.2rem; border-bottom: 1px solid var(--line); }
+.comp__datos > div:nth-child(odd):not(.comp__ancho) { border-right: 1px solid var(--line); }
+.comp__datos .comp__ancho { grid-column: 1 / -1; }
+.comp__datos dt { font-size: .74rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 700; margin-bottom: .15rem; }
+.comp__datos dd { margin: 0; font-weight: 500; }
+.comp__datos dd small { display: block; color: var(--muted); font-weight: 400; font-size: .85rem; }
+.comp__saldo dd { font-size: 1.15rem; font-weight: 700; color: var(--terra-d); }
+.comp__acc { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0; padding: 1rem 1.2rem; }
+.comp__wa { margin: 0; padding: 0 1.2rem 1.2rem; }
+.comp__wa .btn { width: 100%; }
 @media (max-width: 720px) {
+  .comp__datos { grid-template-columns: 1fr; }
+  .comp__datos > div:nth-child(odd):not(.comp__ancho) { border-right: 0; }
+  .pasos li { font-size: .74rem; }
   .res { padding-top: 5rem; }
   .res__card { padding: 1.2rem; }
   .res__resumen { grid-template-columns: 1fr 1fr; }
@@ -244,7 +285,8 @@ h4 { margin: 0 0 .5rem; font-size: 1rem; }
   .res__comp dd { margin-bottom: .5rem; }
 }
 @media print {
-  .nav, .res__acciones, .res__guardar, .res__ayuda, .res__acc, .res__pasos, .res__pie { display: none !important; }
+  .nav, .res__acciones, .res__guardar, .res__ayuda, .res__acc, .res__pasos, .pasos, .comp__acc, .comp__wa, .res__pie { display: none !important; }
+  .comp__cab { background: #fff !important; color: #000 !important; border-bottom: 2px solid #000; }
   .res { padding: 0; } .res__card { box-shadow: none; }
 }
 .quote__srv {margin: .6rem 0 0; font-size: .85rem; color: var(--muted); min-height: 1.2em; }

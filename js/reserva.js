@@ -1,6 +1,7 @@
-/* Casa Campo Las Maravillas · enlace privado de la reserva
-   El huésped ve acá el estado real de su reserva, paga la seña, sigue la verificación y, al confirmarse, su comprobante.
-   El enlace (#t=…) nunca viaja a ningún servidor salvo al nuestro, en un encabezado. */
+/* Casa Campo Las Maravillas · enlace privado de la reserva (pasos 3 y 4 del recorrido)
+   Muestra el estado REAL que informa el servidor: pago de la seña, verificación y, al confirmarse, el comprobante.
+   Nunca muestra «confirmada» sin que el servidor lo diga. El WhatsApp del anfitrión solo aparece si el servidor lo entrega
+   (reserva confirmada con la seña acreditada). El enlace (#t=…) no viaja a ningún servidor salvo al nuestro, en un encabezado. */
 (function () {
   'use strict';
   const $ = s => document.querySelector(s);
@@ -14,111 +15,128 @@
   function leerAcceso() {
     const h = new URLSearchParams(location.hash.slice(1)).get('t');
     if (h) return h;
-    // Vuelta desde Mercado Pago: el enlace privado viene como "a=…" (sirve aunque el pago se haya hecho en otro navegador).
-    const a = params.get('a');
+    const a = params.get('a'); // vuelta desde Mercado Pago
     if (a) return a;
     const n = params.get('n');
     try { const m = JSON.parse(localStorage.getItem('cc_reservas') || '{}'); if (n && m[n]) return m[n]; } catch { }
     return null;
   }
   const acceso = leerAcceso();
-  // El enlace nunca queda en la dirección visible ni en el historial: se pasa al fragmento (#), que no se envía a ningún servidor.
   if (acceso) { params.delete('a'); history.replaceState(null, '', location.pathname + (params.toString() ? '?' + params : '') + '#t=' + encodeURIComponent(acceso)); }
 
-  let API = null, WA = '5492664546558', sondeos = 0;
+  let API = null, SITEKEY = null, sondeos = 0, ultima = null;
+  const clavePrueba = () => { try { return String(sessionStorage.getItem('cc_clave_pruebas') || '').replace(/[^\x21-\x7E]/g, ''); } catch { return ''; } };
   const llamar = (ruta, metodo = 'GET') => fetch(API + ruta, { method: metodo, headers: { 'x-acceso': acceso, ...(metodo === 'POST' ? { 'content-type': 'application/json' } : {}) }, body: metodo === 'POST' ? '{}' : undefined })
     .then(async r => ({ status: r.status, d: await r.json().catch(() => ({})) }));
+  const ayudar = numero => window.CCAyuda && window.CCAyuda.abrir({ api: API, sitekey: SITEKEY, numero, acceso, clave: clavePrueba(), nombre: ultima && ultima.nombre });
+  const botonAyuda = txt => `<button type="button" class="btn btn--sm btn-ayuda" data-ayuda>${txt || '¿Necesitás ayuda?'}</button>`;
 
   function error(msg) {
     caja.innerHTML = `<h1 class="res__t">No encontramos tu reserva</h1><p>${esc(msg)}</p>
-      <p><a class="btn" href="./#reservar">Ver disponibilidad</a> <a class="btn btn--ghost-dark" href="https://wa.me/${WA}" target="_blank" rel="noopener">Escribinos por WhatsApp</a></p>`;
+      <p class="res__acc"><a class="btn" href="./#reservar">Ver disponibilidad</a> ${API ? botonAyuda() : ''}</p>`;
   }
 
-  const ETAPAS = [['Fechas retenidas', ['bloqueo', 'pendiente_pago', 'pago_en_proceso']], ['Seña acreditada', ['pago_verificado']], ['Reserva confirmada', ['confirmada']]];
-  function lineaDeTiempo(e) {
-    const idx = ETAPAS.findIndex(x => x[1].includes(e));
-    if (idx < 0) return '';
-    const fin = e === 'confirmada';
-    return `<ol class="res__pasos">${ETAPAS.map(([t], i) => `<li class="${i < idx || fin ? 'hecho' : i === idx ? 'actual' : ''}">${t}</li>`).join('')}</ol>`;
+  const PASOS = ['Fechas y huéspedes', 'Tus datos', 'Pago de la seña', 'Confirmación'];
+  function pasos(e) {
+    const actual = { bloqueo: 3, pendiente_pago: 3, pago_en_proceso: 3, pago_verificado: 4, confirmada: 5 }[e];
+    if (!actual) return '';
+    return `<ol class="pasos res__pasos4">${PASOS.map((t, i) => `<li class="${i + 1 < actual ? 'hecho' : i + 1 === actual ? 'actual' : ''}">${t}</li>`).join('')}</ol>`;
+  }
+  const huespedes = v => `${v.huespedes} ${v.huespedes === 1 ? 'huésped' : 'huéspedes'}${v.menores ? ` (${v.adultos} ${v.adultos === 1 ? 'adulto' : 'adultos'} y ${v.menores} ${v.menores === 1 ? 'menor' : 'menores'})` : ''}`;
+  const horIn = v => (v.horarios && v.horarios.ingreso) || '15:00 a 18:00';
+  const horOut = v => (v.horarios && v.horarios.salida) || 'hasta las 11:00';
+
+  function reintentar(v) {
+    try { sessionStorage.setItem('cc_reintento', JSON.stringify({ in: v.ingreso, out: v.salida, adultos: v.adultos, menores: v.menores })); } catch { }
+    location.href = v.prueba ? './#prueba' : './#reservar';
   }
 
   function render(v) {
+    ultima = v;
     const clase = { confirmada: 'ok', conflicto: 'mal', vencida: 'gris', cancelada: 'gris' }[v.estado] || 'pend';
     const titulo = {
-      confirmada: '¡Tu reserva está confirmada!', conflicto: 'Hubo un problema con tu reserva', pago_en_proceso: 'Estamos procesando tu pago',
-      pago_verificado: 'Recibimos tu seña', vencida: 'El plazo para pagar venció', cancelada: 'Reserva cancelada'
-    }[v.estado] || (v.medio_pago === 'transferencia' ? 'Transferí la seña para completar tu reserva' : 'Completá el pago de la seña');
+      confirmada: '¡Tu reserva está confirmada!', conflicto: 'Hubo un problema con tu reserva', pago_en_proceso: 'Estamos esperando la aprobación del pago',
+      pago_verificado: 'Recibimos tu seña', vencida: 'El plazo para pagar venció', cancelada: 'Reserva sin efecto'
+    }[v.estado] || (v.medio_pago === 'transferencia' ? 'Transferí la seña para completar tu reserva' : (v.pago && v.pago.rechazado ? 'El pago no se aprobó' : 'Pagá la seña para completar tu reserva'));
     let acciones = '';
     if (v.pago) {
-      acciones += v.pago.rechazado ? '<p class="res__aviso">Tu pago no se aprobó. Podés intentar de nuevo con otra tarjeta o medio de pago en los próximos minutos; si no, las fechas se liberan solas.</p>' : '';
+      if (v.pago.rechazado) acciones += '<p class="res__aviso">Mercado Pago no aprobó el pago. Podés intentarlo otra vez con otra tarjeta o medio de pago. Si no lo hacés en los próximos minutos, las fechas se liberan.</p>';
+      const txt = v.pago.rechazado ? 'Volver a intentar el pago' : `Pagar la seña de ${money(v.sena)} con Mercado Pago`;
       acciones += v.pago.checkout_url
-        ? `<a class="btn btn--block res__pagar" href="${esc(v.pago.checkout_url)}" rel="noopener noreferrer">Pagar la seña de ${money(v.sena)} con Mercado Pago</a>`
-        : `<button type="button" class="btn btn--block" id="generar">Pagar la seña de ${money(v.sena)} con Mercado Pago</button>`;
+        ? `<a class="btn btn--block res__pagar" href="${esc(v.pago.checkout_url)}" rel="noopener noreferrer">${txt}</a>`
+        : `<button type="button" class="btn btn--block" id="generar">${txt}</button>`;
     }
-    if (v.vence_en) acciones += `<p class="res__vence">Tus fechas están retenidas hasta el <b>${hora(v.vence_en)}</b>. Si la seña no se acredita en ese plazo, se liberan.</p>`;
+    if (v.estado === 'pago_en_proceso') acciones += `<p class="res__aviso">Mercado Pago está revisando tu pago (puede tardar unos minutos). <b>Tu reserva todavía no está confirmada.</b> Esta página se actualiza sola${v.vence_en ? `; tus fechas quedan retenidas hasta el <b>${hora(v.vence_en)}</b>. Si el pago se aprueba después de ese momento, verificamos que las fechas sigan libres antes de confirmar` : ''}.</p>`;
+    else if (v.vence_en) acciones += `<p class="res__vence">Tus fechas están retenidas hasta el <b>${hora(v.vence_en)}</b>; si la seña no se acredita en ese plazo, se liberan.</p>`;
     if (v.puede_liberar) acciones += '<button type="button" class="link" id="liberar">No voy a pagar ahora: liberar las fechas</button>';
     if (v.transferencia) {
-      const msg = `Hola! Envío el comprobante de la seña de la reserva ${v.numero} (${money(v.transferencia.monto)}).`;
       acciones += `<div class="pay"><h4>Transferí la seña de ${money(v.transferencia.monto)}</h4>
         <div class="pay__alias"><div><small>Alias</small><b id="alias">${esc(v.transferencia.alias)}</b><small>Titular: ${esc(v.transferencia.titular)}</small></div>
         <button type="button" class="btn btn--sm" id="copiar-alias">Copiar alias</button></div>
-        <p>Cuando verifiquemos la acreditación, tu reserva se confirma y lo vas a ver en esta misma página. Para agilizarlo, podés mandarnos el comprobante:</p>
-        <a class="btn btn--wa btn--block" href="https://wa.me/${WA}?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">Enviar comprobante por WhatsApp</a></div>`;
+        <p>Cuando verifiquemos la acreditación, tu reserva se confirma y lo vas a ver en esta misma página.</p>${botonAyuda('Avisar que ya transferí')}</div>`;
     }
-    if (v.estado === 'pago_en_proceso') acciones += '<p class="res__aviso">Mercado Pago está procesando tu pago. Esta página se actualiza sola: no hace falta que pagues de nuevo.</p>';
     if (v.estado === 'pago_verificado') acciones += v.en_revision
-      ? '<p class="res__aviso">Recibimos tu seña. Estamos verificando la disponibilidad con las otras plataformas y te contactamos a la brevedad. <b>Tu reserva todavía no está confirmada.</b></p>'
+      ? '<p class="res__aviso">Recibimos tu seña. Estamos haciendo una verificación adicional de disponibilidad y te contactamos a la brevedad. <b>Tu reserva todavía no está confirmada.</b></p>'
       : '<p class="res__aviso">Recibimos tu seña. Estamos terminando las verificaciones: esta página se actualiza sola.</p>';
-    if (v.estado === 'vencida' || v.estado === 'cancelada') acciones += `<p>${v.estado === 'vencida' ? 'El plazo para pagar la seña venció y las fechas se liberaron.' : 'Esta reserva fue cancelada.'} Podés volver a elegir fechas cuando quieras.</p><a class="btn" href="./#reservar">Elegir fechas</a>`;
-    if (v.estado === 'conflicto') acciones += `<p class="res__aviso">Recibimos tu pago, pero las fechas se ocuparon en otra plataforma antes de confirmarlas. <b>Te vamos a devolver el 100 % de la seña</b> y te contactamos para ofrecerte alternativas.</p>
-      <a class="btn btn--wa" href="https://wa.me/${WA}?text=${encodeURIComponent('Hola! Consulto por mi reserva ' + v.numero)}" target="_blank" rel="noopener">Escribinos por WhatsApp</a>`;
+    if (v.estado === 'vencida' || v.estado === 'cancelada') acciones += `<p>${v.estado === 'vencida' ? 'No se acreditó la seña dentro del plazo y las fechas se liberaron.' : 'La reserva quedó sin efecto y las fechas se liberaron.'} Si las fechas siguen libres, podés reservarlas de nuevo con tus datos ya cargados.</p>
+      <button type="button" class="btn" id="reintentar">Volver a intentar</button>`;
+    if (v.estado === 'conflicto') acciones += `<p class="res__aviso">Recibimos tu pago, pero las fechas se ocuparon en otra plataforma antes de confirmarlas. <b>Te vamos a devolver el 100 % de la seña</b> y te contactamos para ofrecerte alternativas.</p>${botonAyuda('Escribinos')}`;
 
     let comprobante = '';
     if (v.confirmacion) {
-      const c = v.confirmacion;
-      comprobante = `<section class="res__comp" aria-label="Comprobante de reserva">
-        <h2>Comprobante de reserva</h2>
-        <dl>
-          <dt>Número</dt><dd>${esc(v.numero)}</dd>
-          <dt>A nombre de</dt><dd>${esc(v.nombre)}</dd>
-          <dt>Ingreso</dt><dd>${fecha(v.ingreso)} · de ${esc(v.horarios && v.horarios.ingreso || '15:00 a 18:00')}</dd>
-          <dt>Salida</dt><dd>${fecha(v.salida)} · ${esc(v.horarios && v.horarios.salida || 'hasta las 11:00')}</dd>
-          <dt>Seña pagada</dt><dd>${money(v.pagado)}${v.medio_pago === 'transferencia' ? ' (transferencia)' : ' (Mercado Pago)'}</dd>
-          <dt>Saldo al ingresar</dt><dd><b>${money(c.saldo_al_ingresar)}</b></dd>
-          <dt>Dirección</dt><dd>${esc(c.direccion || '')}</dd>
-          <dt>Confirmada el</dt><dd>${c.confirmada_en ? hora(c.confirmada_en) : ''}</dd>
+      const c = v.confirmacion, co = c.coordenadas;
+      const wa = v.contacto_anfitrion && v.contacto_anfitrion.whatsapp
+        ? `<a class="btn btn--wa" href="https://wa.me/${esc(String(v.contacto_anfitrion.whatsapp).replace(/\D/g, ''))}?text=${encodeURIComponent('Hola! Tengo la reserva confirmada N° ' + v.numero + ' en Casa Campo Las Maravillas.')}" target="_blank" rel="noopener">Contactar al anfitrión por WhatsApp</a>` : '';
+      comprobante = `<section class="comp" aria-label="Comprobante de reserva">
+        <header class="comp__cab"><div><small>Comprobante de reserva</small><b>N° ${esc(v.numero)}</b></div><span class="comp__sello">✓ Seña acreditada</span></header>
+        <dl class="comp__datos">
+          <div><dt>Huésped</dt><dd>${esc(v.nombre)}</dd></div>
+          <div><dt>Huéspedes</dt><dd>${huespedes(v)}</dd></div>
+          <div><dt>Ingreso</dt><dd>${fecha(v.ingreso)}<small>de ${esc(horIn(v))}</small></dd></div>
+          <div><dt>Salida</dt><dd>${fecha(v.salida)}<small>${esc(horOut(v))}</small></dd></div>
+          <div><dt>Estadía</dt><dd>${v.noches} noches · casa completa</dd></div>
+          <div><dt>Precio total</dt><dd>${money(v.total)}</dd></div>
+          <div><dt>Seña acreditada (50 %)</dt><dd>${money(c.sena_acreditada || v.pagado)} <small>${v.medio_pago === 'transferencia' ? 'por transferencia' : 'con Mercado Pago'}</small></dd></div>
+          <div class="comp__saldo"><dt>Saldo a pagar al ingresar</dt><dd>${money(c.saldo_al_ingresar)}</dd></div>
+          <div class="comp__ancho"><dt>Dirección</dt><dd>${esc(c.direccion || '')}${c.zona ? `<small>${esc(c.zona)}</small>` : ''}</dd></div>
+          ${c.confirmada_en ? `<div class="comp__ancho"><dt>Confirmada</dt><dd>${hora(c.confirmada_en)}</dd></div>` : ''}
         </dl>
-        <p class="res__acc">${c.mapa ? `<a class="btn btn--sm" href="${esc(c.mapa)}" target="_blank" rel="noopener">Ver en Google Maps</a>` : ''}
-          <button type="button" class="btn btn--sm btn--ghost-dark" id="imprimir">Imprimir o guardar el comprobante</button></p>
+        <p class="comp__acc">
+          ${c.mapa ? `<a class="btn btn--sm" href="${esc(c.mapa)}" target="_blank" rel="noopener">Ver en Google Maps</a>` : ''}
+          ${co ? `<a class="btn btn--sm btn--ghost-dark" href="https://www.google.com/maps/dir/?api=1&amp;destination=${encodeURIComponent(co.lat + ',' + co.lng)}" target="_blank" rel="noopener">Cómo llegar</a>` : ''}
+          <button type="button" class="btn btn--sm btn--ghost-dark" id="imprimir">Imprimir o guardar el comprobante</button>
+        </p>
+        ${wa ? `<p class="comp__wa">${wa}</p>` : ''}
       </section>`;
     }
 
     caja.innerHTML = `
       ${v.prueba ? '<p class="res__prueba">🧪 Reserva de PRUEBA: no es una reserva real.</p>' : ''}
-      <p class="res__num">Reserva N° ${esc(v.numero)}</p>
+      ${pasos(v.estado)}
+      ${v.confirmacion ? '' : `<p class="res__num">Reserva N° ${esc(v.numero)}</p>`}
       <h1 class="res__t">${titulo}</h1>
-      <p class="res__estado res__estado--${clase}">${esc(v.estado_texto)}</p>
-      ${lineaDeTiempo(v.estado)}
-      <div class="res__resumen">
-        <div><small>Ingreso</small><b>${fecha(v.ingreso)}</b></div>
-        <div><small>Salida</small><b>${fecha(v.salida)}</b></div>
-        <div><small>Estadía</small><b>${v.noches} noches · ${v.huespedes} ${v.huespedes === 1 ? 'huésped' : 'huéspedes'}</b></div>
+      ${v.confirmacion ? '<p class="res__sub">Te esperamos. Guardá este comprobante: tiene todo lo que necesitás para tu llegada.</p>' : `<p class="res__estado res__estado--${clase}">${esc(v.estado_texto)}</p>`}
+      ${comprobante}
+      ${v.confirmacion ? '' : `<div class="res__resumen">
+        <div><small>Ingreso</small><b>${fecha(v.ingreso)}</b><em>de ${esc(horIn(v))}</em></div>
+        <div><small>Salida</small><b>${fecha(v.salida)}</b><em>${esc(horOut(v))}</em></div>
+        <div><small>Huéspedes</small><b>${huespedes(v)}</b><em>${v.noches} noches</em></div>
         <div><small>Total</small><b>${money(v.total)}</b></div>
         <div><small>Seña (50 %)</small><b>${money(v.sena)}</b></div>
         <div><small>Saldo al ingresar</small><b>${money(v.saldo)}</b></div>
-      </div>
+      </div>`}
       <div class="res__acciones">${acciones}</div>
-      ${comprobante}
       ${['vencida', 'cancelada'].includes(v.estado) ? '' : `<div class="res__guardar"><p><b>Guardá este enlace:</b> es tu acceso privado para ver el estado de la reserva y el comprobante.</p>
         <button type="button" class="link" id="copiar-enlace">Copiar enlace</button></div>`}
-      <p class="res__ayuda">¿Dudas? <a href="https://wa.me/${WA}?text=${encodeURIComponent('Hola! Consulto por mi reserva ' + v.numero)}" target="_blank" rel="noopener">Escribinos por WhatsApp</a></p>`;
+      ${v.contacto_anfitrion ? '' : `<p class="res__ayuda">¿Algo no salió bien? ${botonAyuda()}</p>`}`;
 
     const g = $('#generar');
-    if (g) g.onclick = async () => { g.disabled = true; g.textContent = 'Preparando el pago…'; const r = await llamar('/api/mi-reserva/pagar', 'POST'); if (r.status === 200 && r.d.pago && r.d.pago.checkout_url) location.href = r.d.pago.checkout_url; else { render(r.status === 200 ? r.d : v); if (r.d.mensaje) caja.insertAdjacentHTML('afterbegin', `<p class="res__aviso">${esc(r.d.mensaje)}</p>`); } };
+    if (g) g.onclick = async () => { g.disabled = true; g.textContent = 'Preparando el pago…'; const r = await llamar('/api/mi-reserva/pagar', 'POST'); if (r.status === 200 && r.d.pago && r.d.pago.checkout_url) location.href = r.d.pago.checkout_url; else { render(r.status === 200 ? r.d : v); caja.insertAdjacentHTML('afterbegin', `<p class="res__aviso">${esc(r.d.mensaje || 'No pudimos preparar el pago. Probá de nuevo en un momento.')}</p>`); } };
     const copiar = async (texto, b, ok) => { try { await navigator.clipboard.writeText(texto); } catch { } b.textContent = ok; setTimeout(() => render(v), 2000); };
     const ca = $('#copiar-alias'); if (ca) ca.onclick = () => copiar(v.transferencia.alias, ca, '¡Copiado!');
     const ce = $('#copiar-enlace'); if (ce) ce.onclick = () => copiar(location.href, ce, '¡Enlace copiado!');
     const im = $('#imprimir'); if (im) im.onclick = () => window.print();
+    const rt = $('#reintentar'); if (rt) rt.onclick = () => reintentar(v);
     const lb = $('#liberar');
     if (lb) lb.onclick = async () => {
       if (!confirm('¿Liberar las fechas? La reserva queda sin efecto y otra persona podrá reservarlas.')) return;
@@ -126,11 +144,13 @@
       const r = await llamar('/api/mi-reserva/cancelar', 'POST');
       if (r.status === 200) render(r.d); else { lb.disabled = false; lb.textContent = 'No voy a pagar ahora: liberar las fechas'; alert(r.d.mensaje || 'No se pudo liberar. Probá de nuevo.'); }
     };
+    if (v.estado === 'confirmada') { try { localStorage.removeItem('cc_borrador'); } catch { } }
 
-    // Se actualiza solo mientras hay algo en curso (al volver de Mercado Pago, pago en proceso o verificación).
+    // Se actualiza sola mientras hay algo en curso (vuelta desde Mercado Pago, pago en revisión o verificación final).
     const enCurso = v.estado === 'pago_en_proceso' || (v.estado === 'pago_verificado' && !v.en_revision) || (params.get('pago') && ['bloqueo', 'pendiente_pago'].includes(v.estado));
     if (enCurso && sondeos < 60) { sondeos++; setTimeout(cargar, sondeos < 15 ? 4000 : 15000); }
   }
+  document.addEventListener('click', e => { if (e.target.closest('[data-ayuda]')) { e.preventDefault(); ayudar(ultima && ultima.numero); } });
 
   async function cargar() {
     try {
@@ -143,7 +163,7 @@
 
   fetch('data/casa.json', { cache: 'no-cache' }).then(r => r.json()).then(casa => {
     API = String(casa.api_reservas || '').replace(/\/$/, '');
-    if (casa.contacto && casa.contacto.whatsapp) WA = casa.contacto.whatsapp;
+    SITEKEY = casa.turnstile_site_key || null;
     if (!acceso) return error('Abrí el enlace privado que recibiste al reservar.');
     cargar();
   }).catch(() => error('No pudimos cargar la información. Recargá la página.'));

@@ -134,6 +134,27 @@ if (ESC === 'produccion') {
   r = await reservar(fechas(3)); await pagar(r.numero, APROBADO);
   lib = await fetch(BASE + '/api/mi-reserva/cancelar', { method: 'POST', headers: { 'x-acceso': r.acceso } });
   ok(lib.status === 409, 'una reserva con seña acreditada no se puede liberar desde el enlace');
+  console.log('\n3) WhatsApp del anfitrión solo con la reserva pagada y confirmada; ayuda sin exponerlo');
+  F = fechas(3); r = await reservar(F);
+  let vv = await mi(r.acceso);
+  ok(vv.contacto_anfitrion === null && !JSON.stringify(vv).includes('5492664546558'), 'antes de pagar: el servidor NO entrega el WhatsApp del anfitrión');
+  await pagar(r.numero, PENDIENTE); vv = await mi(r.acceso);
+  ok(vv.contacto_anfitrion === null, 'con el pago pendiente: tampoco');
+  await pagar(r.numero, APROBADO); vv = await mi(r.acceso);
+  ok(vv.estado === 'confirmada' && vv.contacto_anfitrion && /^\d{10,15}$/.test(vv.contacto_anfitrion.whatsapp), 'confirmada con la seña acreditada: recién ahí se entrega el contacto del anfitrión');
+  ok(vv.confirmacion.sena_acreditada === vv.sena && vv.horarios && vv.horarios.ingreso && vv.confirmacion.direccion && vv.confirmacion.mapa, 'comprobante: seña acreditada, horarios de la configuración, dirección y mapa');
+  const ayuda = (body, h = {}) => fetch(BASE + '/api/ayuda', { method: 'POST', headers: { 'content-type': 'application/json', ...h }, body: JSON.stringify({ turnstile: 'ok', ...body }) }).then(async x => ({ status: x.status, ...(await x.json()) }));
+  let t0 = (await telegram()).length;
+  let ay = await ayuda({ nombre: 'Ana', contacto: 'ana@example.com', mensaje: 'Consulta' });
+  ok(ay.status === 403, 'ayuda pública con el sitio en modo WhatsApp: cerrada');
+  ay = await ayuda({ nombre: 'Ana', contacto: 'ana@example.com', mensaje: 'No puedo completar el pago' }, { 'x-clave-pruebas': CLAVE });
+  ok(ay.status === 200 && (await nuevosTg(t0)).some(t => /🆘/.test(t) && /No puedo completar el pago/.test(t) && /ana@example.com/.test(t)), '«Necesito ayuda»: la consulta llega a los dueños por Telegram con el contacto del visitante');
+  t0 = (await telegram()).length;
+  ay = await ayuda({ nombre: 'Lucía', contacto: '2664 333444', mensaje: 'Duda sobre mi reserva', numero: 'CC-999999-ZZZZ' }, { 'x-acceso': r.acceso });
+  ok(ay.status === 200 && (await nuevosTg(t0)).some(t => t.includes(r.numero) && !t.includes('CC-999999-ZZZZ')), 'con el enlace privado se puede pedir ayuda; el número de reserva lo pone el servidor (no el navegador)');
+  ay = await ayuda({ nombre: 'A', contacto: 'x', mensaje: '' }, { 'x-clave-pruebas': CLAVE }); ok(ay.status === 400, 'ayuda con datos incompletos: 400');
+  ay = await ayuda({ nombre: 'Ana', contacto: 'ana@example.com', mensaje: 'Hola hola', turnstile: 'malo' }, { 'x-clave-pruebas': CLAVE }); ok(ay.status === 403, 'ayuda sin Turnstile válido: 403');
+
   // f) Nada de esto toca los calendarios reales
   ok(!enIcs(await ics(), F), 'ninguna reserva de prueba aparece en los calendarios que importan Booking y Airbnb');
   ok((await cotizar(F, false)).disponible === true, 'para el público, las fechas de prueba nunca figuran ocupadas');

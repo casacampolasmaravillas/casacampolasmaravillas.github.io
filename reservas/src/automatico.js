@@ -5,7 +5,7 @@
 
   1. POST /api/reservas: valida Turnstile, precio y disponibilidad (base propia + proveedor externo). Retiene las noches
      en D1 en UNA transacción (imposible que dos personas retengan la misma noche) y, si hay gestor de canales,
-     crea la reserva provisional ahí. Si el gestor no responde o hay dudas, NO se cobra: se informa y se ofrece WhatsApp.
+     crea la reserva provisional ahí. Si el gestor no responde o hay dudas, NO se cobra: se informa y se ofrece el canal de ayuda.
        · Mercado Pago: retención RETENCION_MP_MINUTOS (30); la orden vence antes (margen ORDEN_MARGEN_MIN).
        · Transferencia: retención RETENCION_TRANSFERENCIA_HORAS (48); un dueño verifica la acreditación en el panel.
   2. El huésped sigue todo en su enlace privado (reserva.html#t=…): pagar, estado, comprobante.
@@ -68,7 +68,7 @@ export async function iniciarReserva(req, env, ctx, cors) {
   const ts = await verificarTurnstile(env, body.turnstile, req.headers.get('cf-connecting-ip'));
   // Un secreto mal configurado NO es culpa del visitante: se informa distinto (y queda en el registro con el código de Cloudflare).
   if (!ts.ok && /invalid-input-secret|missing-input-secret|turnstile_sin_configurar/.test(ts.motivo)) {
-    throw new ErrorUsuario('verificacion_no_disponible', 'No pudimos completar la verificación por un problema técnico de nuestro lado. Probá más tarde o escribinos por WhatsApp.', 503);
+    throw new ErrorUsuario('verificacion_no_disponible', 'No pudimos completar la verificación por un problema técnico de nuestro lado. Probá en unos minutos o usá «Necesito ayuda».', 503);
   }
   if (!ts.ok) throw new ErrorUsuario('verificacion_fallida', 'No pudimos verificar que no seas un robot. Tocá «Reintentar verificación» y probá de nuevo.', 403);
   const casa = await datosCasa(env);
@@ -89,7 +89,7 @@ export async function iniciarReserva(req, env, ctx, cors) {
   const prov = proveedorPara(env, { origen });
   const vivo = await prov.consultar({ ingreso: e.ingreso, salida: e.salida });
   if (vivo.estado === 'ocupado') throw new ErrorUsuario('no_disponible', 'Esas fechas acaban de ocuparse en otra plataforma. Elegí otras fechas.', 409);
-  if (vivo.estado !== 'libre') throw new ErrorUsuario('disponibilidad_no_verificada', 'No pudimos verificar la disponibilidad en este momento. Probá en unos minutos o escribinos por WhatsApp.', 503);
+  if (vivo.estado !== 'libre') throw new ErrorUsuario('disponibilidad_no_verificada', 'No pudimos verificar la disponibilidad en este momento. Probá en unos minutos o usá «Necesito ayuda».', 503);
 
   const id = crypto.randomUUID(), t = ahora();
   const segPrueba = esPrueba ? Number.parseInt(body.vence_en_segundos, 10) : NaN;
@@ -135,7 +135,7 @@ export async function iniciarReserva(req, env, ctx, cors) {
   }
   if (ret.estado === 'error') {
     await cancelarInterna(env, id, 'gestor_sin_respuesta');
-    throw new ErrorUsuario('gestor_no_disponible', 'No pudimos reservar las fechas en este momento. Probá en unos minutos o escribinos por WhatsApp.', 503);
+    throw new ErrorUsuario('gestor_no_disponible', 'No pudimos reservar las fechas en este momento. Probá en unos minutos o usá «Necesito ayuda».', 503);
   }
 
   // d) Pago. Mercado Pago sigue en modo prueba (doble traba). Si falla, la retención sigue y el huésped reintenta.
@@ -259,7 +259,10 @@ export async function vistaHuesped(env, r) {
     ingreso: r.ingreso, salida: r.salida, noches: r.noches, adultos: r.adultos, menores: r.menores, huespedes: r.huespedes,
     precio_noche: r.precio_noche, total: r.total, sena: r.sena, saldo: r.saldo, pagado: r.pagado, moneda: r.moneda,
     medio_pago: r.medio_pago, vence_en: ['bloqueo', 'pendiente_pago', 'pago_en_proceso'].includes(r.estado) ? r.vence_en : null,
-    nombre: r.nombre, horarios: casa.horarios, contacto_whatsapp: casa.contacto && casa.contacto.whatsapp,
+    // El WhatsApp del anfitrión SOLO se entrega para reservas confirmadas con la seña acreditada, según el estado real en
+    // la base (no depende de nada que venga en la dirección o del navegador). Antes del pago, el canal es «Necesito ayuda».
+    nombre: r.nombre, horarios: casa.horarios,
+    contacto_anfitrion: r.estado === 'confirmada' && r.pagado >= r.sena && casa.contacto ? { whatsapp: casa.contacto.whatsapp, nombre: casa.contacto.gestor || null } : null,
     en_revision: r.estado === 'pago_verificado' && !!r.excepcion,
     puede_liberar: ['bloqueo', 'pendiente_pago'].includes(r.estado) && vigente,
     pago: null, transferencia: null, confirmacion: null
@@ -272,9 +275,34 @@ export async function vistaHuesped(env, r) {
   }
   if (r.estado === 'confirmada') {
     v.confirmacion = { confirmada_en: r.confirmada_en, direccion: casa.ubicacion && casa.ubicacion.direccion, mapa: casa.ubicacion && casa.ubicacion.mapa,
-      coordenadas: casa.ubicacion && casa.ubicacion.coordenadas, saldo_al_ingresar: r.saldo };
+      coordenadas: casa.ubicacion && casa.ubicacion.coordenadas, zona: casa.ubicacion && casa.ubicacion.zona, saldo_al_ingresar: r.saldo, sena_acreditada: r.pagado };
   }
   return v;
+}
+
+/* ---------- 2 bis) «Necesito ayuda»: soporte antes del pago, sin exponer el WhatsApp del anfitrión ----------
+   El mensaje llega a los dueños por Telegram con los datos de contacto que deja el visitante. Turnstile y límite por persona. */
+export async function enviarAyuda(req, env, cors) {
+  const esPrueba = await claveDePruebaValida(req, env);
+  if (!esPrueba) await limitar(env.LIMITE_BLOQUEOS, req);
+  // Quien tiene una reserva (enlace privado válido) siempre puede pedir ayuda; el número se toma de la base, no del navegador.
+  const propia = req.headers.get('x-acceso') ? await reservaPorAcceso(req, env) : null;
+  if (!esPrueba && !propia && env.MODO_RESERVA !== 'instantanea') throw new ErrorUsuario('no_habilitado', 'Este canal todavía no está habilitado.', 403);
+  const body = await leerJson(req);
+  if (propia) body.numero = propia.numero;
+  const ts = await verificarTurnstile(env, body.turnstile, req.headers.get('cf-connecting-ip'));
+  if (!ts.ok) throw new ErrorUsuario('verificacion_fallida', 'No pudimos verificar que no seas un robot. Completá la verificación y probá de nuevo.', 403);
+  const limpiar = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+  const nombre = limpiar(body.nombre, 100), contacto = limpiar(body.contacto, 120), mensaje = limpiar(body.mensaje, 1000), numero = limpiar(body.numero, 20).toUpperCase();
+  if (nombre.length < 2) throw new ErrorUsuario('nombre_invalido', 'Completá tu nombre.');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contacto) && contacto.replace(/\D/g, '').length < 8) throw new ErrorUsuario('contacto_invalido', 'Dejanos un correo o un teléfono para responderte.');
+  if (mensaje.length < 5) throw new ErrorUsuario('mensaje_invalido', 'Contanos en qué te podemos ayudar.');
+  const r = await avisarDuenos(env, [`🆘 ${esPrueba || (propia && propia.origen === 'prueba') ? '🧪 PRUEBA · ' : ''}Consulta desde la web${propia ? ` (reserva ${({ bloqueo: 'retenida, sin pagar', pendiente_pago: 'esperando el pago', pago_en_proceso: 'pago en revisión', pago_verificado: 'seña acreditada', confirmada: 'confirmada', vencida: 'vencida', cancelada: 'liberada', conflicto: 'en conflicto' })[propia.estado] || propia.estado})` : ' (antes de reservar)'}`,
+    `${nombre} · ${contacto}`, /^CC-\d{6}-[A-Z0-9]{4}$/.test(numero) ? `Reserva ${numero}` : null, `«${mensaje}»`,
+    'Respondé por el medio que dejó.'].filter(Boolean).join('\n'));
+  if (!r || !r.ok) throw new ErrorUsuario('ayuda_no_enviada', 'No pudimos enviar tu consulta en este momento. Probá de nuevo en unos minutos.', 503);
+  console.log('ayuda: consulta enviada a los dueños', esPrueba ? '(prueba)' : '');
+  return json({ ok: true, mensaje: 'Recibimos tu consulta. Te respondemos a la brevedad por el medio que nos dejaste.' }, 200, cors);
 }
 
 /* ---------- 3) Confirmación automática segura ---------- */

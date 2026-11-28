@@ -21,7 +21,7 @@
   Los datos personales se guardan solo en la base D1 privada. Ninguna respuesta pública los devuelve.
 */
 import { PANEL_HTML } from './panel-html.js';
-import { iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago } from './automatico.js';
+import { iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, enviarAyuda, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago } from './automatico.js';
 
 const MAX_NOCHES = 30;
 const MAX_MESES_ADELANTE = 18;
@@ -38,6 +38,7 @@ export default {
       if (url.pathname === '/api/mi-reserva' && req.method === 'GET') return await miReserva(req, env, cors);
       if (url.pathname === '/api/mi-reserva/pagar' && req.method === 'POST') return await pagarMiReserva(req, env, cors);
       if (url.pathname === '/api/mi-reserva/cancelar' && req.method === 'POST') return await cancelarMiReserva(req, env, cors);
+      if (url.pathname === '/api/ayuda' && req.method === 'POST') return await enviarAyuda(req, env, cors);
       const wg = url.pathname.match(/^\/api\/webhooks\/gestor\/([A-Za-z0-9_-]{1,100})$/);
       if (wg && req.method === 'POST') return await webhookGestor(req, env, wg[1]);
       if (url.pathname === '/api/cotizar' && req.method === 'POST') {

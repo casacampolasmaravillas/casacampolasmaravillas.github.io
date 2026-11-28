@@ -252,6 +252,13 @@
   }
   function mostrarSrv({ data, error }) {
     const el = $('#quote-srv'), btn = $('#btn-seguir'); if (!el) return;
+    if ((error || !data) && modoWeb() === 'instantanea') {
+      // Reserva automática: sin menciones a WhatsApp ni mensajes técnicos. El servidor vuelve a verificar al reservar.
+      el.className = 'quote__srv quote__srv--neutral';
+      el.textContent = error === 'limite' ? 'Hiciste muchas consultas seguidas: esperá un minuto y volvé a intentarlo.'
+        : 'No pudimos verificar la disponibilidad en este momento. Podés continuar: la verificamos de nuevo antes de cobrar.';
+      return;
+    }
     if (error || !data) {
       el.className = 'quote__srv quote__srv--neutral';
       el.textContent = 'Disponibilidad pendiente de confirmación. ' + (error === 'limite'
@@ -261,7 +268,7 @@
     }
     if (!data.disponible) {
       el.className = 'quote__srv quote__srv--no';
-      el.textContent = 'Esas fechas no están disponibles. Elegí otras fechas o consultanos por WhatsApp.';
+      el.textContent = modoWeb() === 'instantanea' ? 'Esas fechas no están disponibles. Elegí otras fechas.' : 'Esas fechas no están disponibles. Elegí otras fechas o consultanos por WhatsApp.';
       btn.disabled = true;
       if (modoWeb() === 'instantanea') {
         const clave = claveSrv();
@@ -332,7 +339,7 @@
   const TEXTOS_TERMINOS = {
     instantanea: [
       'La <strong>seña es el 50 %</strong> del total. El <strong>50 % restante se paga al ingresar</strong>.',
-      'Con <strong>Mercado Pago</strong> (débito, crédito o dinero en cuenta), tus fechas quedan retenidas <strong>30 minutos</strong> mientras pagás. Con <strong>transferencia</strong>, <strong>48 horas</strong> hasta que verifiquemos la acreditación.',
+      'La seña se paga con <strong>Mercado Pago</strong> (débito, crédito o dinero en cuenta). Tus fechas quedan retenidas <strong>30 minutos</strong> mientras pagás.',
       'La reserva queda <strong>confirmada cuando la seña está acreditada</strong> y se verifica la disponibilidad. Lo ves en tu enlace privado, junto con el comprobante.',
       'Los intereses o costos de financiación del medio de pago que elijas quedan a tu cargo.',
       '<strong>No hay cancelación gratuita:</strong> la seña no es reembolsable. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
@@ -350,22 +357,28 @@
   function configurarFormulario() {
     const f = $('#form'), modo = modoWeb(), ul = $('.terms ul', f);
     if (terminosOriginales === null) terminosOriginales = ul.innerHTML;
-    ul.innerHTML = TEXTOS_TERMINOS[modo] ? TEXTOS_TERMINOS[modo].map(t => `<li>${t}</li>`).join('') : terminosOriginales;
+    // Horarios tomados de la configuración real (casa.json), no escritos a mano.
+    const hor = CASA && CASA.horarios ? `Ingreso de ${CASA.horarios.ingreso} · Salida ${CASA.horarios.salida}.` : 'Ingreso de 15:00 a 18:00 · Salida hasta las 11:00.';
+    ul.innerHTML = TEXTOS_TERMINOS[modo] ? TEXTOS_TERMINOS[modo].map(t => `<li>${/^Ingreso de/.test(t) ? hor : t}</li>`).join('') : terminosOriginales;
+    if (modo === 'instantanea') { marcarPaso(2); restaurarBorrador(); }
     // Resumen fijo de la estadía, con la opción de volver a cambiar fechas o huéspedes sin perder los datos cargados.
     let res = $('#form-res');
     if (res) res.hidden = modo === 'whatsapp';
     if (!res && modo !== 'whatsapp') {
       res = document.createElement('div'); res.id = 'form-res'; res.className = 'form__res';
       $('h3', f).after(res);
-      res.addEventListener('click', e => { if (e.target.closest('button')) { f.hidden = true; $('#reservar').scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
+      res.addEventListener('click', e => { if (e.target.closest('button')) { f.hidden = true; marcarPaso(1); $('#reservar').scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
     }
     // Correo obligatorio y elección del medio de pago solo en la reserva instantánea.
     const email = f.email, lab = email.closest('label');
     email.required = modo === 'instantanea';
     lab.firstChild.textContent = modo === 'instantanea' ? 'Correo electrónico (te enviamos el comprobante) ' : 'Correo electrónico ';
     const small = $('small', lab); if (small) small.hidden = modo === 'instantanea';
+    // Recorrido autónomo: la seña se paga con Mercado Pago. La transferencia (que requiere verificar a mano) queda
+    // disponible en el sistema, pero solo se ofrece si se habilita en casa.json (transferencia_en_linea: true).
     let medios = $('#medios');
-    if (modo === 'instantanea' && !medios) {
+    const conTransferencia = !!(CASA && CASA.transferencia_en_linea);
+    if (modo === 'instantanea' && !medios && conTransferencia) {
       medios = document.createElement('fieldset'); medios.id = 'medios'; medios.className = 'medios';
       medios.innerHTML = `<legend>¿Cómo querés pagar la seña?</legend>
         <label class="medio"><input type="radio" name="medio" value="mercadopago" checked><span><b>Mercado Pago</b><small>Débito, crédito o dinero en cuenta · se acredita al instante</small></span></label>
@@ -373,8 +386,57 @@
       f.insertBefore(medios, $('.terms', f));
       medios.addEventListener('change', actualizarFormulario);
     }
-    if (medios) medios.hidden = modo !== 'instantanea';
+    if (medios) medios.hidden = modo !== 'instantanea' || !conTransferencia;
     actualizarFormulario();
+  }
+
+  /* ---------- RECORRIDO AUTOMÁTICO: pasos, sin WhatsApp antes del pago, ayuda, borrador y reintento ---------- */
+  const PASOS = ['Fechas y huéspedes', 'Tus datos', 'Pago de la seña', 'Confirmación'];
+  function marcarPaso(n) {
+    const ol = $('#pasos'); if (!ol) return;
+    $$('li', ol).forEach((li, i) => { li.className = i + 1 < n ? 'hecho' : i + 1 === n ? 'actual' : ''; });
+  }
+  function abrirAyuda() {
+    const f = $('#form');
+    if (window.CCAyuda) window.CCAyuda.abrir({ api: CASA.api_reservas, sitekey: CASA.turnstile_site_key, clave: clavePrueba(),
+      nombre: f && f.nombre.value, contacto: f && (f.email.value || f.telefono.value) });
+  }
+  document.addEventListener('click', e => { if (e.target.closest('[data-ayuda]')) { e.preventDefault(); abrirAyuda(); } });
+  const BORRADOR = 'cc_borrador';
+  function guardarBorrador() {
+    const f = $('#form'); if (!f || modoWeb() !== 'instantanea') return;
+    try { localStorage.setItem(BORRADOR, JSON.stringify({ nombre: f.nombre.value, telefono: f.telefono.value, email: f.email.value, obs: f.obs.value })); } catch { }
+  }
+  function restaurarBorrador() {
+    const f = $('#form'); let b = null; try { b = JSON.parse(localStorage.getItem(BORRADOR) || 'null'); } catch { }
+    if (!b) return;
+    for (const k of ['nombre', 'telefono', 'email', 'obs']) if (b[k] && !f[k].value) f[k].value = b[k];
+  }
+  function prepararModoAutomatico() {
+    if (modoWeb() !== 'instantanea' || $('#pasos')) return;
+    // 1) Sin WhatsApp antes del pago: se quitan el botón flotante y el del contacto; queda «Necesito ayuda».
+    const fab = $('.fab'); if (fab) { fab.style.display = 'none'; fab.removeAttribute('href'); }
+    const wa = $('#contacto .btn--wa');
+    if (wa) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.ayuda = '1'; b.textContent = 'Necesito ayuda';
+      wa.replaceWith(b);
+      const p = $('#contacto p'); if (p) p.textContent = 'Escribinos y te respondemos a la brevedad.';
+    }
+    const faq = [...$$('#faq details')].find(d => /Cómo reservo/.test(d.querySelector('summary').textContent));
+    if (faq) faq.querySelector('p').textContent = 'Elegí fechas y huéspedes, completá tus datos y pagá la seña del 50 % con Mercado Pago. La confirmación es automática: la ves al instante, con tu comprobante. No hace falta crear una cuenta.';
+    // 2) Los cuatro pasos del recorrido.
+    const ol = document.createElement('ol'); ol.id = 'pasos'; ol.className = 'pasos'; ol.setAttribute('aria-label', 'Pasos de la reserva');
+    ol.innerHTML = PASOS.map(t => `<li>${t}</li>`).join('');
+    $('#reservar .book').before(ol); marcarPaso(1);
+    // 3) Los datos del huésped se conservan si vuelve a intentar (en este dispositivo).
+    $('#form').addEventListener('input', guardarBorrador);
+    // 4) Reintento desde la página de la reserva: se recuperan fechas y huéspedes.
+    let rt = null; try { rt = JSON.parse(sessionStorage.getItem('cc_reintento') || 'null'); sessionStorage.removeItem('cc_reintento'); } catch { }
+    if (rt && rt.in && rt.out && rt.in >= today) {
+      st.in = rt.in; st.out = rt.out; st.adultos = rt.adultos || 2; st.menores = rt.menores || 0;
+      st.view = new Date(parse(rt.in).getFullYear(), parse(rt.in).getMonth(), 1);
+      setTimeout(() => $('#reservar').scrollIntoView({ behavior: 'smooth', block: 'start' }), 300);
+    }
   }
   function actualizarFormulario() {
     // El texto del botón se ajusta SIEMPRE al modo (aunque el formulario esté cerrado), para que nunca quede el de WhatsApp en modo automático.
@@ -443,17 +505,19 @@
     // El token de Turnstile es de un solo uso: se renueva el desafío y el botón espera la nueva verificación. Los datos quedan.
     delete boton.dataset.enviando; reintentarTurnstile(); actualizarFormulario();
     if (status !== 0) idemDatos = null; // respuesta definitiva: el próximo intento es una reserva nueva
+    const ayuda = ' <button type="button" class="link" data-ayuda>¿Necesitás ayuda?</button>';
     if (status === 409) {
       SRV = null; err.textContent = (d && d.mensaje) || 'Esas fechas ya no están disponibles. Elegí otras fechas.';
       const enc = await reservaEnCurso();
       if (enc) err.innerHTML = `Ya tenés una reserva sin pagar para estas fechas (N° ${enc.numero}). <a href="reserva.html#t=${encodeURIComponent(enc.acceso)}">Continuar con el pago o liberarla</a>.`;
       return;
     }
-    err.textContent = status === 0
+    if (status === 403 && d && d.error === 'verificacion_fallida') { err.textContent = 'Completá de nuevo la verificación de seguridad y volvé a tocar el botón.'; return; }
+    err.innerHTML = (status === 0
       ? (falla === 'tiempo' ? 'El servidor tardó demasiado en responder. Probá de nuevo en un momento: si la reserva se había creado, no se duplica.'
         : falla === 'armado' ? 'Tu navegador no pudo enviar la reserva (dato con caracteres inválidos). Recargá la página e intentá de nuevo.'
         : 'No pudimos conectarnos con el servidor. Revisá tu conexión (o un bloqueador de anuncios) y probá de nuevo: si la reserva se había creado, no se duplica.')
-      : (d && d.mensaje) || 'No pudimos completar la reserva. Probá de nuevo o escribinos por WhatsApp.';
+      : String((d && d.mensaje) || 'No pudimos completar la reserva. Probá de nuevo en unos minutos.').replace(/[<>&]/g, '')) + ayuda;
   }
 
   /* ---------- SOLICITUD EN LÍNEA (etapa 1) ----------
@@ -578,7 +642,7 @@
         callback: t => { tsToken = t; tsEstado = 'ok'; tsMsg(''); bloquearPago(); },
         'expired-callback': () => { tsToken = null; tsEstado = 'expirado'; bloquearPago(); conReintento('La verificación venció.'); },
         'timeout-callback': () => { tsToken = null; tsEstado = 'tiempo'; bloquearPago(); conReintento('La verificación tardó demasiado.'); },
-        'error-callback': codigo => { tsToken = null; tsEstado = 'error ' + codigo; bloquearPago(); DIAG.errores.push('Turnstile error-callback: ' + codigo); conReintento(`No se pudo completar la verificación (código ${String(codigo).replace(/[^\w-]/g, '')}).`); return true; }
+        'error-callback': codigo => { tsToken = null; tsEstado = 'error ' + codigo; bloquearPago(); DIAG.errores.push('Turnstile error-callback: ' + codigo); conReintento('No se pudo completar la verificación de seguridad.'); return true; }
       });
       bloquearPago();
     };
@@ -720,7 +784,7 @@
     } else {
       const t = problemas.join('; ');
       $('#aviso-cal').textContent = modoWeb() === 'instantanea'
-        ? `Calendario con demora: ${t}. Antes de cobrar la seña, el sistema verifica la disponibilidad en vivo.`
+        ? 'El calendario puede tener unos minutos de demora: antes de cobrar la seña verificamos la disponibilidad en el momento.'
         : `Disponibilidad a confirmar: ${t}. Antes de reservar te confirmamos las fechas${modoWeb() === 'solicitud' ? '' : ' por WhatsApp'}.`;
       $('#aviso-cal').hidden = false;
     }
@@ -731,6 +795,7 @@
     // El modo prueba se activa ANTES de dibujar: así el botón y la cotización ya nacen en el modo correcto
     // (antes, la primera vez que se ingresaba la clave, se dibujaban en modo WhatsApp).
     activarModoPrueba();
+    prepararModoAutomatico();
     renderCal(); renderGuests();
   }).catch(() => {
     $('#cal-months').innerHTML = '<p>No pudimos cargar el calendario. Escribinos por WhatsApp y te pasamos disponibilidad y precio.</p>';
