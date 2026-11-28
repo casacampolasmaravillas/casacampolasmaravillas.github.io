@@ -78,6 +78,11 @@ export async function iniciarReserva(req, env, ctx, cors) {
   const e = validarEstadia(body, casa);
   const c = validarContacto(body);
   if (!c.email) throw new ErrorUsuario('email_invalido', 'Completá tu correo: ahí te enviamos el comprobante.');
+  // Restricción de último momento: los dueños necesitan tiempo para bloquear Booking y Airbnb a mano.
+  const antic = Number(env.ANTICIPACION_MINIMA_HORAS || 0);
+  if (antic > 0 && Date.parse(`${e.ingreso}T14:00:00-03:00`) - Date.now() < antic * 3600e3) {
+    throw new ErrorUsuario('ultimo_momento', `Para ingresar en menos de ${antic} horas, escribinos con «Necesito ayuda» y lo coordinamos.`, 409);
+  }
   const precio = calcularPrecio(casa, e);
   const origen = esPrueba ? 'prueba' : 'web';
 
@@ -242,7 +247,7 @@ const TEXTO_ESTADO = {
   bloqueo: 'Fechas retenidas · falta pagar la seña',
   pendiente_pago: 'Fechas retenidas · falta pagar la seña',
   pago_en_proceso: 'Mercado Pago está procesando tu pago',
-  pago_verificado: 'Recibimos tu seña · terminando las verificaciones',
+  pago_verificado: 'Seña acreditada — pendiente de confirmación final de disponibilidad',
   confirmada: 'Reserva confirmada',
   vencida: 'El plazo para pagar venció y las fechas se liberaron',
   cancelada: 'Reserva cancelada',
@@ -268,8 +273,12 @@ export async function vistaHuesped(env, r) {
     contacto_anfitrion: r.estado === 'confirmada' && r.pagado >= r.sena && casa.contacto ? { whatsapp: casa.contacto.whatsapp, nombre: casa.contacto.gestor || null } : null,
     en_revision: r.estado === 'pago_verificado' && !!r.excepcion,
     puede_liberar: ['bloqueo', 'pendiente_pago'].includes(r.estado) && vigente,
-    pago: null, transferencia: null, confirmacion: null
+    pago: null, transferencia: null, confirmacion: null, pago_acreditado: null
   };
+  if (r.estado === 'pago_verificado' && r.pagado > 0) {
+    // Comprobante del PAGO (no de la estadía): la reserva todavía no está confirmada.
+    v.pago_acreditado = { monto: r.pagado, acreditada_en: r.acreditada_en || null, medio: r.medio_pago, referencia: r.mp_order_id && r.mp_order_id !== 'creando' ? r.mp_order_id : null };
+  }
   if (r.medio_pago === 'mercadopago' && ['bloqueo', 'pendiente_pago'].includes(r.estado) && vigente) {
     v.pago = { checkout_url: r.mp_checkout_url || null, rechazado, generar: !r.mp_checkout_url };
   }
@@ -331,6 +340,9 @@ export async function marcarExcepcion(env, r, motivo, explicacion) {
 export async function intentarConfirmacion(env, id) {
   let r = await fila(env, id);
   if (!r || r.estado !== 'pago_verificado') return 'sin_cambios';
+  // MODELO MANUAL (por defecto, sin gestor de canales): la seña se verifica sola, pero la confirmación DEFINITIVA la hacen
+  // los dueños después de bloquear Booking y Airbnb. Nunca se confirma por el paso del tiempo.
+  if ((env.MODELO_CALENDARIO || 'manual') !== 'gestor') return bloqueoManualPendiente(env, r);
   const autorizada = r.origen === 'prueba' ? env.CONFIRMACION_AUTOMATICA_PRUEBAS === 'true' : env.CONFIRMACION_AUTOMATICA === 'true';
   if (!autorizada) return marcarExcepcion(env, r, 'confirmacion_manual', `💰 Seña acreditada. La confirmación automática está apagada: confirmala desde el panel.`);
   if (await reservasPausadas(env)) return marcarExcepcion(env, r, 'pausa_de_emergencia', '💰 Seña acreditada, pero las reservas automáticas están en PAUSA de emergencia. Revisá y confirmá desde el panel.');
@@ -351,6 +363,56 @@ export async function intentarConfirmacion(env, id) {
   const conf = await prov.confirmar(r);
   if (!conf.ok) return marcarExcepcion(env, r, 'gestor_no_confirmo', `Seña acreditada, pero el gestor de canales no registró la confirmación (${conf.detalle}). Las fechas siguen retenidas como provisionales.`);
   return confirmar(env, r, 'automatica');
+}
+
+/* ---------- 3 bis) Modelo manual: «Seña acreditada — pendiente de confirmación final de disponibilidad» ---------- */
+async function bloqueoManualPendiente(env, r) {
+  if (r.excepcion === 'bloqueo_manual_pendiente') return 'excepcion:bloqueo_manual_pendiente'; // ya avisado (webhook repetido, conciliación)
+  // Consulta en vivo de los calendarios importados de Booking y Airbnb. Es INFORMATIVA: iCal puede tener horas de demora,
+  // por eso nunca reemplaza el bloqueo manual. Si figuran ocupadas NO se libera ni se devuelve solo (podría ser el reflejo
+  // de esta misma reserva, que exportamos a las plataformas): se avisa como POSIBLE CONFLICTO y deciden los dueños
+  // («Hay conflicto» → devolución completa). Nunca se confirma.
+  let vivo = { estado: 'duda', detalle: 'no consultado' };
+  try { vivo = await proveedorPara(env, r).consultar({ ingreso: r.ingreso, salida: r.salida }); } catch (e) { vivo = { estado: 'duda', detalle: String(e && e.message || e).slice(0, 80) }; }
+  const t = ahora();
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE reservas SET revision_manual = 1, excepcion = 'bloqueo_manual_pendiente', excepcion_avisada = 1, acreditada_en = COALESCE(acreditada_en, ?),
+      verificacion_vivo = ?, actualizada = ? WHERE id = ? AND estado = 'pago_verificado'`).bind(t, `${vivo.estado}: ${vivo.detalle || ''}`.slice(0, 200), t, r.id),
+    evento(env, r.id, 'bloqueo_manual_pendiente', { verificacion_en_vivo: vivo.estado, detalle: vivo.detalle || null })
+  ]);
+  await avisoBloqueo(env, await fila(env, r.id), false, vivo);
+  return 'excepcion:bloqueo_manual_pendiente';
+}
+
+// Aviso PRIORITARIO por Telegram (y recordatorios hasta que se marquen los dos bloqueos). Si Telegram falla, no se marca
+// como avisado y la tarea automática vuelve a intentarlo.
+export async function avisoBloqueo(env, r, recordatorio, vivo) {
+  const faltan = [!r.bloqueado_booking_en && 'Booking', !r.bloqueado_airbnb_en && 'Airbnb'].filter(Boolean);
+  const horas = r.acreditada_en ? (Date.now() - Date.parse(r.acreditada_en)) / 36e5 : 0;
+  const plazo = Number(env.PLAZO_ATENCION_HORAS || 6), urgente = recordatorio && horas >= plazo;
+  const texto = [
+    `${urgente ? '🚨🚨 URGENTE' : recordatorio ? '⏰ RECORDATORIO' : '🔴'} ${etiqueta(r)} · ACCIÓN NECESARIA: bloquear ${faltan.length ? faltan.join(' y ') : 'Booking y Airbnb'}`,
+    `Seña acreditada: ${fmtPesos(r.pagado || r.sena)} · ${r.nombre} · ${r.telefono}`,
+    `${fmtFecha(r.ingreso)} → ${fmtFecha(r.salida)} (salida) · ${r.noches} noches · ${r.huespedes} huéspedes`,
+    vivo && vivo.estado === 'duda' ? `⚠️ No se pudieron consultar en vivo los calendarios importados (${vivo.detalle}). Revisá con cuidado.` : null,
+    vivo && vivo.estado === 'ocupado' ? `🚨 POSIBLE CONFLICTO: los calendarios importados muestran esas fechas ocupadas (${vivo.detalle}). Revisá si hay otra reserva; si la hay, tocá «Hay conflicto» en el panel (se ofrece devolver el 100 %).` : null,
+    recordatorio ? `Pendiente hace ${Math.floor(horas)} h${urgente ? ` (plazo de atención: ${plazo} h)` : ''}.` : null,
+    env.ENLACE_CALENDARIO_BOOKING ? `Booking: ${env.ENLACE_CALENDARIO_BOOKING}` : null,
+    env.ENLACE_CALENDARIO_AIRBNB ? `Airbnb: ${env.ENLACE_CALENDARIO_AIRBNB}` : null,
+    'Después marcá los dos bloqueos en el panel y tocá «Confirmar reserva». Si una plataforma ya tenía esas fechas ocupadas, tocá «Hay conflicto».',
+    panelUrl(env)
+  ].filter(Boolean).join('\n');
+  const res = await avisarDuenos(env, texto);
+  if (res && res.ok) await env.DB.prepare('UPDATE reservas SET aviso_bloqueo_en = ? WHERE id = ?').bind(ahora(), r.id).run();
+  return res;
+}
+
+export async function recordarBloqueos(env) {
+  const cada = Number(env.RECORDATORIO_BLOQUEO_MIN ?? 30) * 60e3;
+  const limite = new Date(Date.now() - cada).toISOString();
+  const { results } = await env.DB.prepare(`SELECT * FROM reservas WHERE estado = 'pago_verificado' AND excepcion = 'bloqueo_manual_pendiente'
+    AND (aviso_bloqueo_en IS NULL OR aviso_bloqueo_en <= ?) ORDER BY acreditada_en LIMIT 20`).bind(limite).all();
+  for (const r of results) await avisoBloqueo(env, r, true);
 }
 
 async function confirmar(env, r, por) {
@@ -468,10 +530,11 @@ export async function apiAdminReservas(req, env, url, quien) {
   if (p === '/api/admin/reservas' && req.method === 'GET') return json(await listarReservas(env, url.searchParams.get('vista') || 'activas'), 200, sinCache);
   let m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})$/);
   if (m && req.method === 'GET') return json(await detalleReserva(env, m[1]), 200, sinCache);
-  m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})\/(acreditar-transferencia|confirmar|cancelar|resolver)$/);
+  m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})\/(acreditar-transferencia|confirmar|cancelar|resolver|bloqueo|reportar-conflicto)$/);
   if (m && req.method === 'POST') {
     const body = await leerJson(req).catch(() => ({}));
-    const acciones = { 'acreditar-transferencia': acreditarTransferencia, confirmar: confirmarManual, cancelar: cancelarPorDueno, resolver: resolverExcepcion };
+    const acciones = { 'acreditar-transferencia': acreditarTransferencia, confirmar: confirmarManual, cancelar: cancelarPorDueno, resolver: resolverExcepcion,
+      bloqueo: marcarBloqueo, 'reportar-conflicto': reportarConflicto };
     return json(await acciones[m[2]](env, m[1], quien, body), 200, sinCache);
   }
   if (p === '/api/admin/pausa' && req.method === 'POST') { const b = await leerJson(req).catch(() => ({})); return json(await cambiarPausa(env, b.pausar === true, quien), 200, sinCache); }
@@ -489,12 +552,15 @@ export async function apiAdminReservas(req, env, url, quien) {
 }
 
 const COLUMNAS = `id, numero, estado, origen, modo, medio_pago, ingreso, salida, noches, huespedes, total, sena, saldo, pagado, nombre, telefono, email,
-  vence_en, creada, mp_estado, cm_proveedor, cm_estado, excepcion, revision_manual, confirmada_en, confirmada_por`;
+  vence_en, creada, mp_estado, cm_proveedor, cm_estado, excepcion, revision_manual, confirmada_en, confirmada_por,
+  bloqueado_booking_en, bloqueado_booking_por, bloqueado_airbnb_en, bloqueado_airbnb_por, acreditada_en, aviso_bloqueo_en, verificacion_vivo`;
 
 async function resumen(env) {
   const hoy = new Date().toISOString().slice(0, 10);
-  const [exc, pend, prox, devs] = await Promise.all([
-    env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE (revision_manual = 1 OR estado = 'conflicto') AND estado NOT IN ('vencida','cancelada') ORDER BY actualizada DESC LIMIT 50`).all(),
+  const [tareas, exc, pend, prox, devs] = await Promise.all([
+    env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado = 'pago_verificado' AND excepcion = 'bloqueo_manual_pendiente' ORDER BY acreditada_en LIMIT 50`).all(),
+    env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE (revision_manual = 1 OR estado = 'conflicto') AND estado NOT IN ('vencida','cancelada')
+      AND NOT (estado = 'pago_verificado' AND excepcion = 'bloqueo_manual_pendiente') ORDER BY actualizada DESC LIMIT 50`).all(),
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado IN ('bloqueo','pendiente_pago','pago_en_proceso') ORDER BY vence_en LIMIT 50`).all(),
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado = 'confirmada' AND salida >= ? ORDER BY ingreso LIMIT 20`).bind(hoy).all(),
     env.DB.prepare(`SELECT d.id, d.reserva_id, d.monto, d.motivo, d.estado, d.creada, d.mp_order_id, d.intentos, d.ultimo_error, r.numero, r.nombre, r.telefono, r.origen FROM devoluciones d
@@ -508,9 +574,12 @@ async function resumen(env) {
       mp_modo: env.MP_MODO || 'prueba', confirmacion_automatica: env.CONFIRMACION_AUTOMATICA === 'true',
       confirmacion_automatica_pruebas: env.CONFIRMACION_AUTOMATICA_PRUEBAS === 'true',
       retencion_mp_min: Number(env.RETENCION_MP_MINUTOS || 30), retencion_transferencia_h: Number(env.RETENCION_TRANSFERENCIA_HORAS || 48),
-      telegram: !!(String(env.TELEGRAM_BOT_TOKEN || '').trim() && String(env.TELEGRAM_CHAT_ID || '').trim())
+      telegram: !!(String(env.TELEGRAM_BOT_TOKEN || '').trim() && String(env.TELEGRAM_CHAT_ID || '').trim()),
+      modelo_calendario: env.MODELO_CALENDARIO || 'manual', plazo_atencion_h: Number(env.PLAZO_ATENCION_HORAS || 6),
+      recordatorio_bloqueo_min: Number(env.RECORDATORIO_BLOQUEO_MIN ?? 30), anticipacion_minima_h: Number(env.ANTICIPACION_MINIMA_HORAS || 0),
+      enlace_booking: (env.ENLACE_CALENDARIO_BOOKING || '').trim() || null, enlace_airbnb: (env.ENLACE_CALENDARIO_AIRBNB || '').trim() || null
     },
-    excepciones: exc.results, pendientes: pend.results, proximas: prox.results, devoluciones: devs.results
+    tareas_bloqueo: tareas.results, excepciones: exc.results, pendientes: pend.results, proximas: prox.results, devoluciones: devs.results
   };
 }
 
@@ -552,10 +621,48 @@ async function acreditarTransferencia(env, id, quien) {
   return { numero: r.numero, resultado, reserva: await fila(env, id).then(x => ({ estado: x.estado, excepcion: x.excepcion })) };
 }
 
+// Casillas «Bloqueado en Booking» / «Bloqueado en Airbnb» (quién y cuándo queda registrado).
+async function marcarBloqueo(env, id, quien, body) {
+  const r = await fila(env, id);
+  if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
+  if (r.estado !== 'pago_verificado') throw new ErrorUsuario('estado_invalido', `Solo se marcan bloqueos de reservas con la seña acreditada y sin confirmar (está "${r.estado}").`, 409);
+  const canal = body.canal === 'booking' ? 'booking' : body.canal === 'airbnb' ? 'airbnb' : null;
+  if (!canal) throw new ErrorUsuario('canal_invalido', 'Canal inválido.');
+  const hecho = body.hecho !== false, t = ahora();
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE reservas SET bloqueado_${canal}_en = ?, bloqueado_${canal}_por = ?, actualizada = ? WHERE id = ? AND estado = 'pago_verificado'`)
+      .bind(hecho ? t : null, hecho ? quien : null, t, id),
+    evento(env, id, hecho ? `bloqueado_en_${canal}` : `bloqueo_${canal}_desmarcado`, { por: quien })
+  ]);
+  const x = await fila(env, id);
+  return { numero: r.numero, booking: !!x.bloqueado_booking_en, airbnb: !!x.bloqueado_airbnb_en };
+}
+
+// «Hay conflicto»: los dueños vieron las fechas ocupadas en otra plataforma. No se confirma, se liberan las noches y
+// queda la devolución completa lista en el panel («Devolver con Mercado Pago», verificada contra Mercado Pago).
+async function reportarConflicto(env, id, quien, body) {
+  const r = await fila(env, id);
+  if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
+  if (r.estado !== 'pago_verificado') throw new ErrorUsuario('estado_invalido', `Solo se reporta un conflicto en reservas pagadas sin confirmar (está "${r.estado}").`, 409);
+  await evento(env, id, 'conflicto_reportado_por_duenos', { por: quien, nota: String(body.nota || '').slice(0, 300) || null }).run();
+  return { numero: r.numero, resultado: await conflictoPostPago(env, r, 'conflicto_reportado_por_duenos') };
+}
+
 async function confirmarManual(env, id, quien) {
   const r = await fila(env, id);
   if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
   if (r.estado !== 'pago_verificado') throw new ErrorUsuario('estado_invalido', `Solo se confirman reservas con la seña acreditada (está "${r.estado}").`, 409);
+  if ((env.MODELO_CALENDARIO || 'manual') !== 'gestor') {
+    // Confirmación DEFINITIVA del modelo manual: exige los dos bloqueos y revalida (no con iCal: el bloqueo que acaban de
+    // hacer los dueños aparecería como ocupado) que la seña siga acreditada y las noches sigan retenidas para esta reserva.
+    const faltan = [!r.bloqueado_booking_en && 'Booking', !r.bloqueado_airbnb_en && 'Airbnb'].filter(Boolean);
+    if (faltan.length) throw new ErrorUsuario('falta_bloqueo', `Antes de confirmar marcá el bloqueo en ${faltan.join(' y ')}.`, 409);
+    if (!(r.pagado >= r.sena)) throw new ErrorUsuario('sin_sena', 'La seña no figura acreditada por completo. No se confirmó.', 409);
+    const n = (await env.DB.prepare('SELECT COUNT(*) n FROM noches WHERE reserva_id = ?').bind(id).first()).n;
+    if (n !== r.noches) throw new ErrorUsuario('sin_retencion', 'Las noches ya no están retenidas para esta reserva. No se confirmó: revisá el detalle.', 409);
+    await evento(env, id, 'confirmacion_definitiva', { por: quien, booking: [r.bloqueado_booking_en, r.bloqueado_booking_por], airbnb: [r.bloqueado_airbnb_en, r.bloqueado_airbnb_por] }).run();
+    return { numero: r.numero, resultado: await confirmar(env, r, quien) };
+  }
   if (r.cm_estado === 'retenida') { const conf = await proveedorPara(env, r).confirmar(r); await evento(env, id, 'gestor_confirmacion_manual', conf).run(); }
   return { numero: r.numero, resultado: await confirmar(env, r, quien) };
 }
@@ -575,6 +682,7 @@ async function cancelarPorDueno(env, id, quien, body) {
 async function resolverExcepcion(env, id, quien, body) {
   const r = await fila(env, id);
   if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
+  if (r.excepcion === 'bloqueo_manual_pendiente' && r.estado === 'pago_verificado') throw new ErrorUsuario('estado_invalido', 'Esta reserva espera los bloqueos en Booking y Airbnb: marcá las dos casillas y confirmala, o tocá «Hay conflicto».', 409);
   await env.DB.batch([
     env.DB.prepare('UPDATE reservas SET revision_manual = 0, excepcion = NULL, actualizada = ? WHERE id = ?').bind(ahora(), id),
     evento(env, id, 'excepcion_resuelta', { por: quien, nota: String(body.nota || '').slice(0, 300) || null, era: r.excepcion })

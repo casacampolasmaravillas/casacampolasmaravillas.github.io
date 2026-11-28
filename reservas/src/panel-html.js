@@ -58,7 +58,10 @@ var MOTIVOS = {
   superposicion_otro_canal: 'Entró una reserva de otro canal que se superpone con esta. Revisá de inmediato.',
   ocupado_en_gestor: 'Las fechas se ocuparon en otro canal antes de confirmar: devolver el 100 % de la seña.',
   pago_tardio_fechas_tomadas: 'El pago llegó después de vencer la retención y las fechas ya estaban tomadas: devolver la seña.',
-  error_confirmacion: 'Error técnico al intentar confirmar. Revisá el detalle.'
+  error_confirmacion: 'Error técnico al intentar confirmar. Revisá el detalle.',
+  bloqueo_manual_pendiente: 'Seña acreditada: falta bloquear las fechas en Booking y Airbnb y confirmar.',
+  conflicto_reportado_por_duenos: 'Conflicto reportado por ustedes: corresponde devolver el 100 % de la seña.',
+  ocupado_en_calendario_importado: 'Las fechas figuraban ocupadas en Booking o Airbnb: devolver el 100 % de la seña.'
 };
 var motivo = function (r) { return MOTIVOS[r.excepcion] || (r.estado === 'conflicto' ? 'Conflicto con el pago (' + esc(r.excepcion || 'revisar') + '): corresponde devolver la seña.' : esc(r.excepcion || '')); };
 var etiq = function (r) { return '<span class="e ' + r.estado + '">' + (ESTADOS[r.estado] || r.estado) + '</span>' + (r.origen === 'prueba' ? '<span class="e prueba">prueba</span>' : ''); };
@@ -68,8 +71,25 @@ var boton = function (txt, accion, id, cls) { return '<button class="' + (cls ||
 
 async function verResumen() {
   var d = await api('/api/admin/resumen'), s = d.sistema, el = $('#v-resumen'), h = '';
-  $('#tabs [data-t=resumen]').innerHTML = 'Resumen' + (d.excepciones.length ? '<span class="n">' + d.excepciones.length + '</span>' : '');
+  var tb = d.tareas_bloqueo || [], nAt = d.excepciones.length + tb.length;
+  $('#tabs [data-t=resumen]').innerHTML = 'Resumen' + (nAt ? '<span class="n">' + nAt + '</span>' : '');
   if (s.pausa) h += '<div class="s" style="border:2px solid #964d2c"><b>⛔ Reservas automáticas en PAUSA de emergencia.</b> No se inician reservas nuevas y ninguna seña se confirma sola.' + boton('Reanudar reservas automáticas', 'pausa-off', 0, 'pri') + '</div>';
+  if (tb.length) {
+    var enl = (s.enlace_booking ? '<a href="' + esc(s.enlace_booking) + '" target="_blank" rel="noopener">Abrir calendario de Booking</a> ' : '') + (s.enlace_airbnb ? '<a href="' + esc(s.enlace_airbnb) + '" target="_blank" rel="noopener">Abrir calendario de Airbnb</a>' : '');
+    h += '<h2>🔴 ACCIÓN NECESARIA: bloquear Booking y Airbnb (' + tb.length + ')</h2>';
+    h += tb.map(function (r) {
+      var hs = r.acreditada_en ? Math.floor((Date.now() - Date.parse(r.acreditada_en)) / 36e5) : 0, tarde = hs >= s.plazo_atencion_h, ambos = !!(r.bloqueado_booking_en && r.bloqueado_airbnb_en);
+      var cas = function (canal, nom) { var en = r['bloqueado_' + canal + '_en']; return '<label class="cas"><input type="checkbox" data-bloq="' + canal + '" data-id="' + r.id + '"' + (en ? ' checked' : '') + '> Bloqueado en ' + nom + (en ? ' <span class="m">(' + esc(r['bloqueado_' + canal + '_por'] || '') + ' · ' + fh(en) + ')</span>' : '') + '</label>'; };
+      return '<div class="s" style="border:2px solid ' + (tarde ? '#b3261e' : '#c98a1b') + '">' + etiq(r) + linea(r) +
+        '<p class="msg">Seña acreditada ' + p(r.pagado) + (r.acreditada_en ? ' el ' + fh(r.acreditada_en) + ' (hace ' + hs + ' h' + (tarde ? ' · <b>pasó el plazo de atención de ' + s.plazo_atencion_h + ' h</b>' : '') + ')' : '') + '. Bloqueá estas fechas en las dos plataformas: <b>' + f(r.ingreso) + ' → ' + f(r.salida) + '</b> (salida, esa noche no se bloquea).</p>' +
+        (r.verificacion_vivo && /^ocupado/.test(r.verificacion_vivo) ? '<p class="msg">🚨 POSIBLE CONFLICTO: al acreditarse la seña, los calendarios importados mostraban esas fechas ocupadas (' + esc(r.verificacion_vivo) + '). Revisá antes de confirmar.</p>' : '') +
+        (r.verificacion_vivo && /^duda/.test(r.verificacion_vivo) ? '<p class="m">⚠ No se pudieron consultar en vivo los calendarios importados al acreditarse (' + esc(r.verificacion_vivo) + ').</p>' : '') +
+        (enl ? '<p>' + enl + '</p>' : '<p class="m">Enlaces a los calendarios: sin configurar (ENLACE_CALENDARIO_BOOKING / ENLACE_CALENDARIO_AIRBNB).</p>') +
+        '<p>' + cas('booking', 'Booking') + '<br>' + cas('airbnb', 'Airbnb') + '</p>' +
+        '<button class="pri" data-acc="confirmar" data-id="' + r.id + '"' + (ambos ? '' : ' disabled title="Marcá primero los dos bloqueos"') + '>Confirmar reserva definitivamente</button>' +
+        boton('Hay conflicto (fechas ya ocupadas)', 'conflicto', r.id, 'no') + boton('Ver detalle', 'ver', r.id) + '</div>';
+    }).join('');
+  }
   h += '<h2>Requieren su atención (' + d.excepciones.length + ')</h2>';
   h += d.excepciones.length ? d.excepciones.map(function (r) { return '<div class="s">' + etiq(r) + linea(r) + '<p class="msg">' + motivo(r) + '</p>' + boton('Ver detalle', 'ver', r.id) + (r.estado === 'pago_verificado' ? boton('Confirmar reserva', 'confirmar', r.id, 'pri') : '') + boton('Marcar como resuelto', 'resolver', r.id) + '</div>'; }).join('') : '<p class="vacio">Nada pendiente. El sistema está funcionando solo. ✓</p>';
   if (d.devoluciones.length) h += '<h2>Devoluciones pendientes (' + d.devoluciones.length + ')</h2>' + d.devoluciones.map(function (x) { return '<div class="s">' + (x.origen === 'prueba' ? '<span class="e prueba">prueba</span>' : '') + '<b>' + esc(x.numero) + '</b> · devolver <b>' + p(x.monto) + '</b> · ' + esc(x.nombre) + ' · ' + esc(x.telefono) + '<div class="m">' + esc(MOTIVOS[x.motivo] || x.motivo) + ' · ' + fh(x.creada) + (x.intentos ? ' · intentos: ' + x.intentos : '') + '</div>' + (x.ultimo_error ? '<p class="msg">Último error de Mercado Pago: ' + esc(x.ultimo_error) + '</p>' : '') + '<p class="m">El dinero todavía NO se devolvió.</p>' + (/^ORD/i.test(x.mp_order_id || '') ? boton('Devolver con Mercado Pago', 'dev-ejecutar', x.id, 'pri') : '') + boton('Ya la devolví por otro medio', 'dev-realizada', x.id) + boton('Descartar', 'dev-descartada', x.id) + '</div>'; }).join('');
@@ -83,6 +103,8 @@ function pintarSistema(s) {
   var si = function (b, t, n) { return '<b class="' + (b ? 'si' : 'nn') + '">' + (b ? t : n) + '</b>'; };
   $('#v-sistema').innerHTML = '<h2>Estado del sistema</h2><div class="grid">' +
     '<div class="kv"><small>Modo de reserva en la web</small><b>' + ({ whatsapp: 'WhatsApp (actual)', solicitud: 'Solicitud con aprobación', instantanea: 'Reserva automática' }[s.modo_reserva] || s.modo_reserva) + '</b></div>' +
+    '<div class="kv"><small>Modelo de calendarios</small><b>' + (s.modelo_calendario === 'gestor' ? 'Gestor de canales' : 'Bloqueo manual en Booking y Airbnb') + '</b><div class="m">Plazo de atención: ' + s.plazo_atencion_h + ' h · recordatorio cada ' + s.recordatorio_bloqueo_min + ' min · reservas web con al menos ' + s.anticipacion_minima_h + ' h de anticipación</div></div>' +
+    '<div class="kv"><small>Enlaces a calendarios</small><b>' + (s.enlace_booking ? 'Booking ✓' : 'Booking: sin cargar') + ' · ' + (s.enlace_airbnb ? 'Airbnb ✓' : 'Airbnb: sin cargar') + '</b></div>' +
     '<div class="kv"><small>Disponibilidad externa</small><b>' + (s.proveedor === 'smoobu' ? 'Smoobu (gestor de canales)' : 'iCal de Booking y Airbnb') + '</b></div>' +
     '<div class="kv"><small>Gestor cierra Booking/Airbnb</small>' + si(s.gestor_bloqueo_verificado, 'Verificado', 'No verificado') + '</div>' +
     '<div class="kv"><small>Confirmación automática</small>' + si(s.confirmacion_automatica, 'Activada', 'Apagada') + '</div>' +
@@ -141,6 +163,12 @@ var actual = 'resumen';
 function mostrar(t) { actual = t; document.querySelectorAll('#tabs button').forEach(function (b) { b.classList.toggle('on', b.dataset.t === t); }); Object.keys(VISTAS).forEach(function (k) { $('#v-' + k).hidden = k !== t; }); return VISTAS[t]().catch(function (e) { $('#v-' + t).innerHTML = '<p class="msg">' + esc(e.message) + '</p>'; }); }
 $('#tabs').onclick = function (e) { var b = e.target.closest('button[data-t]'); if (b) mostrar(b.dataset.t); };
 $('#dlg-x').onclick = function () { $('#dlg').close(); };
+document.addEventListener('change', async function (e) {
+  var c = e.target.closest('input[data-bloq]'); if (!c) return;
+  c.disabled = true;
+  try { await post('/api/admin/reservas/' + c.dataset.id + '/bloqueo', { canal: c.dataset.bloq, hecho: c.checked }); } catch (err) { alert(err.message); }
+  mostrar(actual);
+});
 document.addEventListener('click', async function (e) {
   var fila = e.target.closest('tr.fila'); if (fila) return verDetalle(fila.dataset.id);
   var b = e.target.closest('button[data-acc]');
@@ -148,7 +176,8 @@ document.addEventListener('click', async function (e) {
     var id = b.dataset.id, a = b.dataset.acc;
     try {
       if (a === 'ver') return verDetalle(id);
-      if (a === 'confirmar' && !confirm('¿Confirmás esta reserva? Verificá antes que las fechas estén cerradas en Booking y Airbnb.')) return;
+      if (a === 'confirmar' && !confirm('¿Confirmás esta reserva en forma definitiva? Se revalida que la seña siga acreditada y las fechas retenidas, y el huésped recibe la confirmación.')) return;
+      if (a === 'conflicto') { var nota = prompt('Hay conflicto: la reserva NO se confirma, se liberan las fechas y queda la devolución del 100 % lista en el panel. Contá brevemente qué pasó (opcional) y aceptá para continuar:'); if (nota === null) return; await post('/api/admin/reservas/' + id + '/reportar-conflicto', { nota: nota }); alert('Conflicto registrado. Tocá «Devolver con Mercado Pago» en Devoluciones pendientes y avisá al huésped.'); mostrar(actual); return; }
       if (a === 'acreditar' && !confirm('¿Verificaste en tu cuenta que la transferencia de la seña está acreditada?')) return;
       if (a === 'cancelar' && !confirm('¿Cancelar la reserva y liberar las fechas?')) return;
       if (a === 'dev-realizada' && !confirm('¿Ya devolviste el dinero al huésped por otro medio?')) return;

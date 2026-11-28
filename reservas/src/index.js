@@ -22,7 +22,7 @@
 */
 import { PANEL_HTML } from './panel-html.js';
 import { recordarDevoluciones, reconciliarGestor } from './operacion.js';
-import { esRutaInternaMP, iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, enviarAyuda, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago } from './automatico.js';
+import { esRutaInternaMP, iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, enviarAyuda, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago, recordarBloqueos } from './automatico.js';
 
 const MAX_NOCHES = 30;
 const MAX_MESES_ADELANTE = 18;
@@ -805,7 +805,7 @@ async function confirmarSiCorresponde(env, id) {
 async function tareaProgramada(env) {
   const tareas = [['vencer', () => vencerBloqueos(env)], ['avisos', () => reintentarAvisos(env)], ['conciliar', () => conciliarOrdenes(env)],
     ['notificaciones', () => reintentarNotificaciones(env)], ['gestor', () => procesarGestor(env)],
-    ['devoluciones', () => recordarDevoluciones(env)], ['conciliar_gestor', () => reconciliarGestor(env)]];
+    ['devoluciones', () => recordarDevoluciones(env)], ['conciliar_gestor', () => reconciliarGestor(env)], ['bloqueos', () => recordarBloqueos(env)]];
   for (const [nombre, f] of tareas) {
     try { await f(); } catch (e) { console.error('Tarea programada falló:', nombre, e && e.stack || e); }
   }
@@ -858,13 +858,14 @@ async function diagnosticoCuenta(req, env, cors) {
 async function detallePrueba(id, req, env, cors) {
   if (!(await claveDePruebaValida(req, env))) return json({ error: 'no_encontrado' }, 404, cors);
   const r = await env.DB.prepare(`SELECT id, numero, estado, ingreso, salida, noches, total, sena, saldo, pagado, vence_en, mp_order_id, mp_estado,
-    mp_estado_detalle, revision_manual, origen, modo, medio_pago, cm_proveedor, cm_ref, cm_estado, cm_intentos, excepcion, confirmada_por
+    mp_estado_detalle, revision_manual, origen, modo, medio_pago, cm_proveedor, cm_ref, cm_estado, cm_intentos, excepcion, confirmada_por,
+    acreditada_en, aviso_bloqueo_en, verificacion_vivo, bloqueado_booking_en, bloqueado_airbnb_en, bloqueado_airbnb_por
     FROM reservas WHERE id = ? OR numero = ?`).bind(id, id).first();
   if (!r) return json({ error: 'no_encontrado' }, 404, cors);
   id = r.id; // se pudo buscar por número
   const [pagos, devs, evs, noches] = await Promise.all([
     env.DB.prepare('SELECT id, monto, estado, estado_detalle FROM pagos WHERE reserva_id = ?').bind(id).all(),
-    env.DB.prepare('SELECT monto, motivo, estado FROM devoluciones WHERE reserva_id = ?').bind(id).all(),
+    env.DB.prepare('SELECT id, monto, motivo, estado FROM devoluciones WHERE reserva_id = ?').bind(id).all(),
     env.DB.prepare('SELECT tipo FROM eventos WHERE reserva_id = ? ORDER BY id').bind(id).all(),
     env.DB.prepare('SELECT COUNT(*) n FROM noches WHERE reserva_id = ?').bind(id).all()
   ]);
