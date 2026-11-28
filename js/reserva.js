@@ -80,7 +80,9 @@
       : '<p class="res__aviso">Recibimos tu seña. Estamos terminando las verificaciones: esta página se actualiza sola.</p>';
     if (v.estado === 'vencida' || v.estado === 'cancelada') acciones += `<p>${v.estado === 'vencida' ? 'No se acreditó la seña dentro del plazo y las fechas se liberaron.' : 'La reserva quedó sin efecto y las fechas se liberaron.'} Si las fechas siguen libres, podés reservarlas de nuevo con tus datos ya cargados.</p>
       <button type="button" class="btn" id="reintentar">Volver a intentar</button>`;
-    if (v.estado === 'conflicto') acciones += `<p class="res__aviso">Recibimos tu pago, pero las fechas se ocuparon en otra plataforma antes de confirmarlas. <b>Te vamos a devolver el 100 % de la seña</b> y te contactamos para ofrecerte alternativas.</p>${botonAyuda('Escribinos')}`;
+    if (v.estado === 'conflicto') acciones += (v.devolucion && v.devolucion.estado === 'realizada'
+      ? `<p class="res__aviso">Recibimos tu pago, pero las fechas se ocuparon en otra plataforma antes de confirmarlas. <b>Te devolvimos el 100 % de la seña (${money(v.devolucion.monto)})</b> en Mercado Pago${v.devolucion.ejecutada_en ? ` el ${hora(v.devolucion.ejecutada_en)}` : ''}. Puede tardar unos días en verse en tu resumen.</p>`
+      : `<p class="res__aviso">Recibimos tu pago, pero las fechas se ocuparon en otra plataforma antes de confirmarlas. <b>La devolución del 100 % de la seña está en curso</b> y te avisamos cuando se acredite. También te contactamos para ofrecerte alternativas.</p>`) + botonAyuda('Escribinos');
 
     let comprobante = '';
     if (v.confirmacion) {

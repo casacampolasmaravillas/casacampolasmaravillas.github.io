@@ -326,6 +326,41 @@ if (ESC === 'smoobu') {
   const dev = res.devoluciones[0];
   a = await admin(`/api/admin/devoluciones/${dev.id}/realizada`, {}); ok(a.ok === true, 'devolución marcada como realizada');
   a = await admin(`/api/admin/reservas/${res.excepciones[0].id}/resolver`, { nota: 'revisado' }); ok(a.ok === true, 'excepción marcada como resuelta');
+
+  console.log('\n15) Devolución EJECUTADA en Mercado Pago (no solo registrada)');
+  F = fechas(3); r = await reservar(F); await sm({ externa: { arrival: F[0], departure: F[1] } });
+  d = await pagar(r.numero, APROBADO);
+  ok(d.estado === 'conflicto' && d.devoluciones[0].estado === 'pendiente_revision', 'conflicto: la devolución queda PENDIENTE (todavía no se devolvió el dinero)');
+  v = await mi(r.acceso); ok(v.devolucion && v.devolucion.estado === 'en_curso', 'al huésped se le informa «devolución en curso», nunca «realizada» antes de tiempo');
+  const dv = (await admin('/api/admin/resumen')).devoluciones.find(x => x.numero === r.numero);
+  await fetch(MP + '/__control/config', { method: 'POST', body: JSON.stringify({ fallarReembolsos: 1 }) });
+  let ex = await admin(`/api/admin/devoluciones/${dv.id}/ejecutar`, {});
+  d = await det(r.numero);
+  ok(ex.status === 502 && d.devoluciones[0].estado === 'pendiente_revision', 'si Mercado Pago falla: sigue pendiente, con el error registrado y alerta');
+  ex = await admin(`/api/admin/devoluciones/${dv.id}/ejecutar`, {});
+  const omr = (await mpResumen()).ordenes.find(o => o.id === d.mp_order_id);
+  ok(ex.status === 200 && ex.estado === 'realizada' && omr.status === 'refunded', 'reintento: Mercado Pago reintegró la orden y recién entonces queda «realizada»');
+  v = await mi(r.acceso); ok(v.devolucion.estado === 'realizada' && v.devolucion.ejecutada_en, 'el huésped ve la devolución realizada, con fecha');
+  ex = await admin(`/api/admin/devoluciones/${dv.id}/ejecutar`, {}); ok(ex.status === 409, 'no se puede devolver dos veces');
+
+  console.log('\n16) Interruptor de emergencia (sin redeploy)');
+  const previa = await reservar(fechas(3));
+  let pz = await admin('/api/admin/pausa', { pausar: true }); ok(pz.status === 200 && pz.pausa === true, 'pausa activada desde el panel');
+  let rp = await reservar(fechas(3)); ok(rp.status === 503 && rp.error === 'pausado', 'en pausa: no se inicia ninguna reserva nueva');
+  d = await pagar(previa.numero, APROBADO);
+  ok(d.estado === 'pago_verificado' && d.excepcion === 'pausa_de_emergencia', 'una seña que llega en pausa NO se confirma sola: queda para revisión');
+  ok((await admin('/api/admin/resumen')).sistema.pausa === true, 'el panel muestra la pausa');
+  pz = await admin('/api/admin/pausa', { pausar: false }); rp = await reservar(fechas(3));
+  ok(pz.pausa === false && rp.status === 201, 'al reanudar, todo vuelve a funcionar');
+
+  console.log('\n17) Conciliación periódica con el gestor (si se pierde un webhook)');
+  F = fechas(3); r = await reservar(F); d = await pagar(r.numero, APROBADO); ok(d.estado === 'confirmada', 'reserva confirmada');
+  await sm({ externa: { arrival: F[0], departure: F[1], canal: 'Booking.com' } }); // entra sin webhook
+  await cron(); d = await det(r.numero);
+  ok(d.excepcion === 'superposicion_otro_canal', 'la conciliación detecta la reserva superpuesta aunque no haya llegado el aviso');
+  r = await reservar(fechas(3)); d = await pagar(r.numero, APROBADO);
+  await sm({ cancelarRef: d.cm_ref }); await cron(); d = await det(r.numero);
+  ok(d.excepcion === 'gestor_cancelo' && d.cm_estado === 'liberada', 'detecta que nuestra reserva fue cancelada en el gestor (fechas posiblemente abiertas)');
 }
 
 if (ESC === 'smoobu_sin_verificar') {

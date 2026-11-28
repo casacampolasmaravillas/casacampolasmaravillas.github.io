@@ -142,6 +142,15 @@ function smoobu(env) {
         return { estado: 'error', detalle: `HTTP ${res.status} ${msg.slice(0, 120)}` };
       } catch (e) { return { estado: 'error', detalle: String(e && e.message || e).slice(0, 120) }; }
     },
+    // ¿Nuestra retención o reserva sigue existiendo en Smoobu? (conciliación periódica, por si se perdió un webhook)
+    async verificarRetencion(r) {
+      if (!configurado || !r.cm_ref) return { estado: 'duda', detalle: 'sin referencia' };
+      try {
+        const res = await llamar('GET', `/api/reservations/${encodeURIComponent(r.cm_ref)}`);
+        if (res.status === 404 || (res.ok && res.data && res.data.type === 'cancellation')) return { estado: 'cancelada' };
+        return res.ok ? { estado: 'activa' } : { estado: 'duda', detalle: `HTTP ${res.status}` };
+      } catch (e) { return { estado: 'duda', detalle: String(e && e.message || e).slice(0, 120) }; }
+    },
     async confirmar(r) {
       if (!configurado || !r.cm_ref) return { ok: false, detalle: 'sin referencia en Smoobu' };
       try {

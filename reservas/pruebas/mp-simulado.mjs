@@ -9,7 +9,7 @@ const sm = { reservas: [], ultimo: 9000, llamadas: 0, nonces: new Set(), caido: 
 
 const ordenes = new Map();     // id -> orden
 const porClave = new Map();    // idempotency key -> { id, cuerpo }
-let creadas = 0, cuentaPrueba = true, fallarGet = 0, fallarOrdenes = 0;
+let creadas = 0, cuentaPrueba = true, fallarGet = 0, fallarOrdenes = 0, fallarReembolsos = 0;
 const telegram = []; let telegramFalla = 0;
 const ical = { booking: [], airbnb: [], fallar: [] }; let jwks = { keys: [] };
 
@@ -32,7 +32,7 @@ http.createServer(async (req, res) => {
     if (c.currency) o.currency = c.currency;
     return responder(res, 200, o);
   }
-  if (url.pathname === '/__control/config') { const c = JSON.parse(cuerpo); if ('cuentaPrueba' in c) cuentaPrueba = c.cuentaPrueba; if ('fallarGet' in c) fallarGet = c.fallarGet; if ('fallarOrdenes' in c) fallarOrdenes = c.fallarOrdenes; return responder(res, 200, { cuentaPrueba, fallarGet, fallarOrdenes }); }
+  if (url.pathname === '/__control/config') { const c = JSON.parse(cuerpo); if ('cuentaPrueba' in c) cuentaPrueba = c.cuentaPrueba; if ('fallarGet' in c) fallarGet = c.fallarGet; if ('fallarOrdenes' in c) fallarOrdenes = c.fallarOrdenes; if ('fallarReembolsos' in c) fallarReembolsos = c.fallarReembolsos; return responder(res, 200, { cuentaPrueba, fallarGet, fallarOrdenes, fallarReembolsos }); }
   if (url.pathname === '/__control/resumen') return responder(res, 200, { creadas, ordenes: [...ordenes.values()].map(o => ({ id: o.id, status: o.status, total_amount: o.total_amount, external_reference: o.external_reference, expiration_time: o.expiration_time, not_allowed_types: o.config?.payment_method?.not_allowed_types, success_url: o.config?.online?.success_url })) });
 
   // --- Turnstile simulado: token "ok" = humano; cualquier otro = rechazado ---
@@ -64,6 +64,7 @@ http.createServer(async (req, res) => {
       const c = JSON.parse(cuerpo || '{}');
       if (c.reset) { sm.reservas = []; sm.llamadas = 0; sm.nonces.clear(); sm.caido = false; sm.fallar = 0; sm.perderRespuesta = 0; sm.fallarPost = 0; }
       for (const k of ['caido', 'fallar', 'perderRespuesta', 'fallarPost']) if (k in c) sm[k] = c[k];
+      if (c.cancelarRef) { const b = sm.reservas.find(x => String(x.id) === String(c.cancelarRef)); if (b) b.type = 'cancellation'; }
       if (c.externa) sm.reservas.push({ id: ++sm.ultimo, arrival: c.externa.arrival, departure: c.externa.departure, type: 'reservation', channel: { id: 74, name: c.externa.canal || 'Airbnb' }, apartment: { id: SM_APT }, notice: '' });
     }
     return responder(res, 200, { llamadas: sm.llamadas, caido: sm.caido, reservas: sm.reservas });
@@ -101,6 +102,7 @@ http.createServer(async (req, res) => {
     const mr = url.pathname.match(/^\/api\/reservations\/(\d+)$/);
     const b = mr && sm.reservas.find(x => String(x.id) === mr[1]);
     if (mr && !b) return responder(res, 404, { status: 404, title: 'Not Found' });
+    if (mr && req.method === 'GET') return responder(res, 200, b);
     if (mr && req.method === 'PUT') { const c = JSON.parse(cuerpo || '{}'); if (c.notice) b.notice = c.notice; if ('prepaymentStatus' in c) b['prepayment-paid'] = c.prepaymentStatus === 1 ? 'Yes' : 'No'; b.type = 'modification of booking'; return responder(res, 200, { status: 200, title: 'Resource updated successfully', detail: '' }); }
     if (mr && req.method === 'DELETE') { b.type = 'cancellation'; return responder(res, 200, { success: true }); }
     return responder(res, 404, { status: 404, title: 'Not Found' });
@@ -127,10 +129,18 @@ http.createServer(async (req, res) => {
     ordenes.set(id, o); porClave.set(clave, { id, cuerpo });
     return responder(res, 201, o);
   }
-  const m = url.pathname.match(/^\/v1\/orders\/([A-Z0-9]+)(\/cancel)?$/);
+  const m = url.pathname.match(/^\/v1\/orders\/([A-Z0-9]+)(\/cancel|\/refund)?$/);
   if (m) {
     const o = ordenes.get(m[1]);
     if (!o) return responder(res, 404, { error: 'order_not_found' });
+    if (m[2] === '/refund' && req.method === 'POST') {
+      if (!req.headers['x-idempotency-key']) return responder(res, 400, { error: 'empty_required_header' });
+      if (fallarReembolsos > 0) { fallarReembolsos--; return responder(res, 500, { error: 'internal_error', message: 'refund temporarily unavailable' }); }
+      if (o.status === 'refunded') return responder(res, 200, o); // idempotente
+      if (o.status !== 'processed') return responder(res, 409, { error: 'order_cannot_be_refunded' });
+      o.status = 'refunded'; o.status_detail = 'refunded'; o.transactions.refunds = [{ id: 'REF01' + Math.random().toString(36).slice(2, 10).toUpperCase(), amount: o.total_amount, status: 'processed' }];
+      return responder(res, 201, o);
+    }
     if (!m[2] && req.method === 'GET') { if (fallarGet > 0) { fallarGet--; return responder(res, 500, { error: 'internal_error' }); } return responder(res, 200, o); }
     if (m[2] && req.method === 'POST') {
       if (!req.headers['x-idempotency-key']) return responder(res, 400, { error: 'empty_required_header' });

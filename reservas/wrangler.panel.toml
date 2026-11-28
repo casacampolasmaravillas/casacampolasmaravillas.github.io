@@ -13,6 +13,12 @@ database_name = "reservas"
 database_id = "a7b866ef-233e-4ba0-b89f-d89bac8b626b"
 migrations_dir = "migrations"
 
+# Enlace interno al Worker público: las acciones con Mercado Pago (devoluciones, cancelar órdenes) las ejecuta él,
+# así la credencial de Mercado Pago vive en un solo lugar. Secreto compartido: INTERNO_SECRETO (en los dos Workers).
+[[services]]
+binding = "PUBLICO"
+service = "reservas-casacampo"
+
 [vars]
 SITE_URL = "https://casacampolasmaravillas.github.io"
 # Se completan al configurar Cloudflare Access (no son secretos):

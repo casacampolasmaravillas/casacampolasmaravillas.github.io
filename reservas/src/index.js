@@ -21,7 +21,8 @@
   Los datos personales se guardan solo en la base D1 privada. Ninguna respuesta pública los devuelve.
 */
 import { PANEL_HTML } from './panel-html.js';
-import { iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, enviarAyuda, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago } from './automatico.js';
+import { recordarDevoluciones, reconciliarGestor } from './operacion.js';
+import { esRutaInternaMP, iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, enviarAyuda, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago } from './automatico.js';
 
 const MAX_NOCHES = 30;
 const MAX_MESES_ADELANTE = 18;
@@ -39,6 +40,11 @@ export default {
       if (url.pathname === '/api/mi-reserva/pagar' && req.method === 'POST') return await pagarMiReserva(req, env, cors);
       if (url.pathname === '/api/mi-reserva/cancelar' && req.method === 'POST') return await cancelarMiReserva(req, env, cors);
       if (url.pathname === '/api/ayuda' && req.method === 'POST') return await enviarAyuda(req, env, cors);
+      // Enlace interno desde el Worker del panel (service binding): solo las acciones con Mercado Pago, con secreto propio.
+      if (esRutaInternaMP(url.pathname) && req.method === 'POST' && secretoInternoValido(req, env)) {
+        const quien = String(req.headers.get('x-interno-quien') || 'panel').slice(0, 120);
+        return (await apiAdminReservas(req, env, url, quien)) || json({ error: 'no_encontrado' }, 404, {});
+      }
       const wg = url.pathname.match(/^\/api\/webhooks\/gestor\/([A-Za-z0-9_-]{1,100})$/);
       if (wg && req.method === 'POST') return await webhookGestor(req, env, wg[1]);
       if (url.pathname === '/api/cotizar' && req.method === 'POST') {
@@ -248,6 +254,11 @@ function validarContacto(body) {
   if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new ErrorUsuario('email_invalido', 'El correo no es válido.');
   if (body.acepto !== true) throw new ErrorUsuario('condiciones', 'Tenés que aceptar las condiciones de la reserva.');
   return { nombre, telefono, email: email || null, observaciones: obs || null };
+}
+
+function secretoInternoValido(req, env) {
+  const a = new TextEncoder().encode((req.headers.get('x-interno') || '').trim()), b = new TextEncoder().encode((env.INTERNO_SECRETO || '').trim());
+  return b.length >= 32 && a.length === b.length && crypto.subtle.timingSafeEqual(a, b);
 }
 
 // Diagnóstico TEMPORAL de la clave de pruebas: solo longitud, caracteres invisibles y los primeros 10 caracteres de su
@@ -793,7 +804,8 @@ async function confirmarSiCorresponde(env, id) {
 
 async function tareaProgramada(env) {
   const tareas = [['vencer', () => vencerBloqueos(env)], ['avisos', () => reintentarAvisos(env)], ['conciliar', () => conciliarOrdenes(env)],
-    ['notificaciones', () => reintentarNotificaciones(env)], ['gestor', () => procesarGestor(env)]];
+    ['notificaciones', () => reintentarNotificaciones(env)], ['gestor', () => procesarGestor(env)],
+    ['devoluciones', () => recordarDevoluciones(env)], ['conciliar_gestor', () => reconciliarGestor(env)]];
   for (const [nombre, f] of tareas) {
     try { await f(); } catch (e) { console.error('Tarea programada falló:', nombre, e && e.stack || e); }
   }

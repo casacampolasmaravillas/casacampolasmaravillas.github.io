@@ -21,6 +21,7 @@ import {
   exigirModoPrueba, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
 } from './index.js';
 import { proveedorPara } from './disponibilidad.js';
+import { reservasPausadas, cambiarPausa, ejecutarDevolucion, devolverSiCorresponde } from './operacion.js';
 
 const enc = new TextEncoder();
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -41,7 +42,7 @@ export function modoReserva(env, esPrueba) {
   return esPrueba ? 'instantanea' : (env.MODO_RESERVA || 'whatsapp');
 }
 
-async function avisarDuenos(env, texto) {
+export async function avisarDuenos(env, texto) {
   try { return await enviarTelegram(env, texto); } catch (e) { console.warn('Telegram falló', e && e.message); return { ok: false }; }
 }
 const etiqueta = r => (r.origen === 'prueba' ? '🧪 PRUEBA · ' : '') + (r.numero || r.id.slice(0, 8));
@@ -61,6 +62,8 @@ export async function iniciarReserva(req, env, ctx, cors) {
     if (env.MODO_RESERVA !== 'instantanea') throw new ErrorUsuario('no_habilitado', 'Por ahora las reservas se reciben por WhatsApp.', 403);
     if (medio === 'mercadopago' && env.PAGOS_HABILITADOS !== 'true') throw new ErrorUsuario('no_habilitado', 'El pago con Mercado Pago todavía no está habilitado.', 403);
   }
+  // Interruptor de emergencia (panel, sin redeploy): no se inicia ninguna reserva automática nueva.
+  if (await reservasPausadas(env)) throw new ErrorUsuario('pausado', 'Las reservas en línea están pausadas en este momento. Probá más tarde o usá «Necesito ayuda».', 503);
   // Repetición de la misma solicitud (corte de conexión, doble clic): misma reserva y mismo enlace.
   const previa = await env.DB.prepare('SELECT reserva_id FROM idempotencia WHERE clave = ?').bind(clave).first();
   if (previa) return await respuestaInicio(env, previa.reserva_id, cors, 200);
@@ -277,6 +280,11 @@ export async function vistaHuesped(env, r) {
     v.confirmacion = { confirmada_en: r.confirmada_en, direccion: casa.ubicacion && casa.ubicacion.direccion, mapa: casa.ubicacion && casa.ubicacion.mapa,
       coordenadas: casa.ubicacion && casa.ubicacion.coordenadas, zona: casa.ubicacion && casa.ubicacion.zona, saldo_al_ingresar: r.saldo, sena_acreditada: r.pagado };
   }
+  if (r.estado === 'conflicto') {
+    // Al huésped se le informa la devolución tal como está: "en curso" hasta que Mercado Pago la confirme.
+    const dv = await env.DB.prepare("SELECT estado, monto, ejecutada_en FROM devoluciones WHERE reserva_id = ? AND estado <> 'descartada' ORDER BY id DESC LIMIT 1").bind(r.id).first();
+    v.devolucion = dv ? { estado: dv.estado === 'realizada' ? 'realizada' : 'en_curso', monto: dv.monto, ejecutada_en: dv.ejecutada_en } : null;
+  }
   return v;
 }
 
@@ -307,7 +315,7 @@ export async function enviarAyuda(req, env, cors) {
 
 /* ---------- 3) Confirmación automática segura ---------- */
 
-async function marcarExcepcion(env, r, motivo, explicacion) {
+export async function marcarExcepcion(env, r, motivo, explicacion) {
   const nueva = r.excepcion !== motivo;
   await env.DB.batch([
     env.DB.prepare('UPDATE reservas SET revision_manual = 1, excepcion = ?, excepcion_avisada = 1, actualizada = ? WHERE id = ?').bind(motivo, ahora(), r.id),
@@ -325,6 +333,7 @@ export async function intentarConfirmacion(env, id) {
   if (!r || r.estado !== 'pago_verificado') return 'sin_cambios';
   const autorizada = r.origen === 'prueba' ? env.CONFIRMACION_AUTOMATICA_PRUEBAS === 'true' : env.CONFIRMACION_AUTOMATICA === 'true';
   if (!autorizada) return marcarExcepcion(env, r, 'confirmacion_manual', `💰 Seña acreditada. La confirmación automática está apagada: confirmala desde el panel.`);
+  if (await reservasPausadas(env)) return marcarExcepcion(env, r, 'pausa_de_emergencia', '💰 Seña acreditada, pero las reservas automáticas están en PAUSA de emergencia. Revisá y confirmá desde el panel.');
   const prov = proveedorPara(env, r);
   if (!prov.bloqueaCanales) {
     return marcarExcepcion(env, r, 'sin_gestor_verificado', 'Seña acreditada, pero la disponibilidad depende de calendarios iCal (sin gestor de canales verificado). Revisá Booking y Airbnb, cerrá las fechas y confirmá desde el panel.');
@@ -371,7 +380,9 @@ async function conflictoPostPago(env, r, motivo) {
   await procesarGestor(env, r.id);
   await avisarDuenos(env, [`🚨 ${etiqueta(r)} · CONFLICTO de disponibilidad con seña pagada`,
     `${fmtFecha(r.ingreso)} → ${fmtFecha(r.salida)}: las fechas se ocuparon en otro canal.`,
-    `Corresponde devolver el 100 % (${fmtPesos(r.pagado || r.sena)}) y avisar a ${r.nombre} · ${r.telefono}.`, panelUrl(env)].filter(Boolean).join('\n'));
+    env.DEVOLUCION_AUTOMATICA === 'true' ? `Se intenta devolver el 100 % (${fmtPesos(r.pagado || r.sena)}) en Mercado Pago; te aviso cuando lo confirme.`
+      : `Corresponde devolver el 100 % (${fmtPesos(r.pagado || r.sena)}): tocá «Devolver con Mercado Pago» en el panel y avisá a ${r.nombre} · ${r.telefono}.`, panelUrl(env)].filter(Boolean).join('\n'));
+  await devolverSiCorresponde(env, r.id, motivo);
   return 'conflicto';
 }
 
@@ -381,7 +392,8 @@ export async function avisarConflictoPago(env, id, motivo) {
   await env.DB.prepare('UPDATE reservas SET excepcion = ?, excepcion_avisada = 1 WHERE id = ?').bind(motivo, id).run();
   await avisarDuenos(env, [`🚨 ${etiqueta(r)} · Pago recibido con PROBLEMA (${motivo})`,
     `${fmtFecha(r.ingreso)} → ${fmtFecha(r.salida)} · ${r.nombre} · ${r.telefono}`,
-    'No se confirmó. Revisá el caso y, si corresponde, devolvé el 100 % de la seña.', panelUrl(env)].filter(Boolean).join('\n'));
+    'No se confirmó. La devolución queda pendiente en el panel hasta que Mercado Pago la confirme.', panelUrl(env)].filter(Boolean).join('\n'));
+  await devolverSiCorresponde(env, id, motivo);
 }
 
 /* ---------- 4) Liberaciones en el gestor (con reintentos) ---------- */
@@ -440,8 +452,18 @@ export async function webhookGestor(req, env, token) {
 
 /* ---------- 6) Panel: supervisión de reservas, pagos, calendario y excepciones ---------- */
 
+// Acciones del panel que mueven dinero o tocan órdenes de Mercado Pago. El Worker del panel NO tiene la credencial de
+// Mercado Pago: las delega al Worker público por un enlace interno entre Workers (service binding) con un secreto propio.
+const RUTA_CON_MP = /^\/api\/admin\/(devoluciones\/\d+\/ejecutar|reservas\/[0-9a-f-]{36}\/cancelar)$/;
+export const esRutaInternaMP = p => RUTA_CON_MP.test(p);
+
 export async function apiAdminReservas(req, env, url, quien) {
   const p = url.pathname, sinCache = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
+  if (RUTA_CON_MP.test(p) && req.method === 'POST' && !env.MP_ACCESS_TOKEN && env.PUBLICO && env.INTERNO_SECRETO) {
+    const r = await env.PUBLICO.fetch('https://interno' + p, { method: 'POST', body: await req.text(),
+      headers: { 'content-type': 'application/json', 'x-interno': env.INTERNO_SECRETO, 'x-interno-quien': quien } });
+    return new Response(await r.text(), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', ...sinCache } });
+  }
   if (p === '/api/admin/resumen' && req.method === 'GET') return json(await resumen(env), 200, sinCache);
   if (p === '/api/admin/reservas' && req.method === 'GET') return json(await listarReservas(env, url.searchParams.get('vista') || 'activas'), 200, sinCache);
   let m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})$/);
@@ -452,6 +474,9 @@ export async function apiAdminReservas(req, env, url, quien) {
     const acciones = { 'acreditar-transferencia': acreditarTransferencia, confirmar: confirmarManual, cancelar: cancelarPorDueno, resolver: resolverExcepcion };
     return json(await acciones[m[2]](env, m[1], quien, body), 200, sinCache);
   }
+  if (p === '/api/admin/pausa' && req.method === 'POST') { const b = await leerJson(req).catch(() => ({})); return json(await cambiarPausa(env, b.pausar === true, quien), 200, sinCache); }
+  m = p.match(/^\/api\/admin\/devoluciones\/(\d+)\/ejecutar$/);
+  if (m && req.method === 'POST') return json(await ejecutarDevolucion(env, Number(m[1]), quien), 200, sinCache);
   m = p.match(/^\/api\/admin\/devoluciones\/(\d+)\/(realizada|descartada)$/);
   if (m && req.method === 'POST') {
     const r = await env.DB.prepare("UPDATE devoluciones SET estado = ? WHERE id = ? AND estado = 'pendiente_revision' RETURNING reserva_id").bind(m[2], Number(m[1])).first();
@@ -472,11 +497,12 @@ async function resumen(env) {
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE (revision_manual = 1 OR estado = 'conflicto') AND estado NOT IN ('vencida','cancelada') ORDER BY actualizada DESC LIMIT 50`).all(),
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado IN ('bloqueo','pendiente_pago','pago_en_proceso') ORDER BY vence_en LIMIT 50`).all(),
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado = 'confirmada' AND salida >= ? ORDER BY ingreso LIMIT 20`).bind(hoy).all(),
-    env.DB.prepare(`SELECT d.id, d.reserva_id, d.monto, d.motivo, d.estado, d.creada, r.numero, r.nombre, r.telefono, r.origen FROM devoluciones d
+    env.DB.prepare(`SELECT d.id, d.reserva_id, d.monto, d.motivo, d.estado, d.creada, d.mp_order_id, d.intentos, d.ultimo_error, r.numero, r.nombre, r.telefono, r.origen FROM devoluciones d
       JOIN reservas r ON r.id = d.reserva_id WHERE d.estado = 'pendiente_revision' ORDER BY d.creada DESC LIMIT 50`).all()
   ]);
   return {
     sistema: {
+      pausa: await reservasPausadas(env), devolucion_automatica: env.DEVOLUCION_AUTOMATICA === 'true',
       modo_reserva: env.MODO_RESERVA || 'whatsapp', proveedor: env.PROVEEDOR_DISPONIBILIDAD || 'ical',
       gestor_bloqueo_verificado: env.SMOOBU_BLOQUEO_VERIFICADO === 'true', pagos_habilitados: env.PAGOS_HABILITADOS === 'true',
       mp_modo: env.MP_MODO || 'prueba', confirmacion_automatica: env.CONFIRMACION_AUTOMATICA === 'true',
