@@ -59,6 +59,7 @@ var MOTIVOS = {
   ocupado_en_gestor: 'Las fechas se ocuparon en otro canal antes de confirmar: devolver el 100 % de la seña.',
   pago_tardio_fechas_tomadas: 'El pago llegó después de vencer la retención y las fechas ya estaban tomadas: devolver la seña.',
   error_confirmacion: 'Error técnico al intentar confirmar. Revisá el detalle.',
+  prueba_productiva: 'PRUEBA PRODUCTIVA: pago real verificado. Devolvelo desde «Devoluciones pendientes».',
   bloqueo_manual_pendiente: 'Seña acreditada: falta confirmar.',
   sena_incompleta: 'El pago recibido es menor que la seña: no se confirmó.',
   sin_retencion: 'Seña acreditada, pero las noches ya no estaban retenidas: no se confirmó.',
@@ -127,7 +128,10 @@ function pintarSistema(s) {
     '<div class="kv"><small>Interruptor de emergencia</small>' + (s.pausa ? '<b class="nn">EN PAUSA</b><br>' + boton('Reanudar', 'pausa-off', 0, 'pri') : '<b class="si">Funcionando</b><br>' + boton('Pausar reservas automáticas', 'pausa-on', 0, 'no')) + '</div>' +
     '<div class="kv"><small>Devoluciones por conflicto</small><b>' + (s.devolucion_automatica ? 'Automáticas (verificadas en Mercado Pago)' : 'Con un clic desde el panel') + '</b></div>' +
     '<div class="kv"><small>Avisos por Telegram</small>' + si(s.telegram, 'Configurados', 'Sin configurar') + '<br><button id="tg-probar">Enviar aviso de prueba</button> <span id="tg-msg" class="m"></span></div></div>' +
-    '<p class="m">Los interruptores se cambian en la configuración del servidor (no desde el panel), con autorización.</p>';
+    '<p class="m">Los interruptores se cambian en la configuración del servidor (no desde el panel), con autorización.</p>' +
+    '<h2>Prueba productiva controlada</h2><p class="m">Cobro REAL de ' + p(s.prueba_real_monto) + ' para comprobar Mercado Pago. No usa fechas reales y no se confirma como estadía. Después se devuelve desde «Devoluciones pendientes».</p>' +
+    (s.prueba_real_habilitada ? '<button class="pri" id="pp-crear">Crear cobro real de prueba</button> <span id="pp-msg" class="m"></span>' : '<p class="m">Apagada (PRUEBA_REAL_HABILITADA). Se habilita solo con autorización.</p>');
+  var pp = $('#pp-crear'); if (pp) pp.onclick = async function () { if (!confirm('¿Crear un cobro REAL de ' + p(s.prueba_real_monto) + '? Pagalo desde una cuenta compradora distinta de la vendedora.')) return; var m = $('#pp-msg'); m.textContent = 'Creando…'; try { var r = await post('/api/admin/prueba-productiva'); m.innerHTML = 'Reserva ' + esc(r.numero) + ' · <a href="' + esc(r.checkout_url) + '" target="_blank" rel="noopener">Abrir el pago en Mercado Pago</a> · <a href="' + esc(r.enlace) + '" target="_blank" rel="noopener">ver comprobante</a> · vence ' + fh(r.vence); } catch (e) { m.textContent = '✗ ' + e.message; } };
   $('#tg-probar').onclick = async function () { var m = $('#tg-msg'); m.textContent = 'Enviando…'; try { var r = await post('/api/admin/telegram/prueba'); m.textContent = r.ok ? '✓ Enviado: revisá Telegram.' : '✗ ' + r.motivo; } catch (e) { m.textContent = '✗ ' + e.message; } };
 }
 async function verReservas() {

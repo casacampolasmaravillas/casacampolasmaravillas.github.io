@@ -10,7 +10,7 @@
   3) Conciliación periódica con el gestor de canales: aunque se pierda un webhook, cada GESTOR_RECONCILIAR_CADA_MIN
      minutos se revisa que nuestras retenciones sigan existiendo en el gestor y que no haya reservas superpuestas.
 */
-import { ErrorUsuario, ahora, evento, mpFetch, exigirModoPrueba, fmtFecha, fmtPesos } from './index.js';
+import { ErrorUsuario, ahora, evento, mpFetch, exigirModoPrueba, esProd, fmtFecha, fmtPesos } from './index.js';
 import { proveedorPara } from './disponibilidad.js';
 import { marcarExcepcion, avisarDuenos } from './automatico.js';
 
@@ -37,11 +37,11 @@ export async function cambiarPausa(env, pausar, quien) {
 
 /* ---------- 2) Devoluciones ejecutadas en Mercado Pago ---------- */
 export async function ejecutarDevolucion(env, devId, quien) {
-  const d = await env.DB.prepare(`SELECT d.*, r.origen, r.numero, r.nombre, r.telefono FROM devoluciones d JOIN reservas r ON r.id = d.reserva_id WHERE d.id = ?`).bind(devId).first();
+  const d = await env.DB.prepare(`SELECT d.*, r.origen, r.mp_entorno, r.numero, r.nombre, r.telefono FROM devoluciones d JOIN reservas r ON r.id = d.reserva_id WHERE d.id = ?`).bind(devId).first();
   if (!d) throw new ErrorUsuario('no_encontrado', 'Devolución inexistente.', 404);
   if (d.estado !== 'pendiente_revision') throw new ErrorUsuario('estado_invalido', 'Esta devolución ya está resuelta.', 409);
   if (!/^ORD/i.test(d.mp_order_id || '')) throw new ErrorUsuario('no_mercado_pago', 'Esta seña no se cobró con Mercado Pago: devolvela por transferencia y marcala como realizada.', 409);
-  const prod = d.origen !== 'prueba';
+  const prod = esProd({ origen: d.origen, mp_entorno: d.mp_entorno });
   if (!prod) await exigirModoPrueba(env);
   else if (!/^APP_USR-/.test(String(env.MP_ACCESS_TOKEN_PROD || '').trim())) throw new ErrorUsuario('mp_sin_configurar', 'Mercado Pago (producción) no está configurado.', 503);
   // Nunca dos devoluciones del mismo dinero: si ya hay otra devolución REALIZADA de esta orden, no se repite.

@@ -361,8 +361,11 @@ input[aria-invalid="true"] { border-color: var(--terra); }
   .loc { grid-template-columns: 1fr; }
   .grid { grid-template-columns: repeat(3, 1fr); }
 }
+.nav__arrep-m { display: none; }
 @media (max-width: 720px) {
   .nav__links { display: none; }
+  .nav__arrep-m { display: inline-block; font-size: .72rem; font-weight: 500; color: #fff; text-decoration: none; border: 1px solid currentColor; border-radius: 999px; padding: .28rem .65rem; white-space: nowrap; opacity: .95; }
+  .nav.is-solid .nav__arrep-m { color: var(--ink); }
   .nav .btn { display: none; }
   .hero { min-height: 88svh; }
   .hero__txt { padding-bottom: 4rem; }

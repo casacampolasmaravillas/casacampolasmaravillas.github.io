@@ -18,7 +18,7 @@
 import {
   json, ErrorUsuario, leerJson, ahora, datosCasa, calendarioPublicado, validarEstadia, validarContacto, calcularPrecio,
   revisarDisponibilidad, claveDePruebaValida, verificarTurnstile, limitar, listaNoches, addDays, evento, generarOrden,
-  exigirModoPrueba, esProd, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
+  exigirModoPrueba, esProd, esPruebaProductiva, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
 } from './index.js';
 import { proveedorPara } from './disponibilidad.js';
 import { apiBloqueos, bloquesManuales } from './bloqueos.js';
@@ -350,6 +350,7 @@ export async function marcarExcepcion(env, r, motivo, explicacion) {
 export async function intentarConfirmacion(env, id) {
   let r = await fila(env, id);
   if (!r || r.estado !== 'pago_verificado') return 'sin_cambios';
+  if (esPruebaProductiva(r)) return pruebaProductivaPagada(env, r);
   // MODELO SIN GESTOR (por defecto): con la seña verificada en Mercado Pago, se revalida y se CONFIRMA sola. Después los
   // dueños bloquean Booking y Airbnb a mano (aviso por Telegram); ese bloqueo no condiciona la confirmación.
   if ((env.MODELO_CALENDARIO || 'manual') !== 'gestor') return confirmarSinGestor(env, r);
@@ -373,6 +374,55 @@ export async function intentarConfirmacion(env, id) {
   const conf = await prov.confirmar(r);
   if (!conf.ok) return marcarExcepcion(env, r, 'gestor_no_confirmo', `Seña acreditada, pero el gestor de canales no registró la confirmación (${conf.detalle}). Las fechas siguen retenidas como provisionales.`);
   return confirmar(env, r, 'automatica');
+}
+
+/* ---------- Prueba productiva controlada ----------
+   Un cobro REAL de importe mínimo para comprobar Mercado Pago productivo (orden, pago, webhook firmado, devolución).
+   Aislada: noches de prueba "P:" en fechas lejanas (no bloquean ni se exportan), nunca se confirma como estadía y la
+   devolución completa queda lista en el panel. Solo se puede crear con PRUEBA_REAL_HABILITADA = "true". */
+async function crearPruebaProductiva(env, quien) {
+  if (env.PRUEBA_REAL_HABILITADA !== 'true') throw new ErrorUsuario('prueba_real_no_autorizada', 'La prueba productiva no está autorizada (PRUEBA_REAL_HABILITADA está apagado).', 403);
+  const monto = Number(env.PRUEBA_REAL_MONTO || 0);
+  if (!(monto >= 10 && monto <= 2000)) throw new ErrorUsuario('monto_prueba', 'Configurá PRUEBA_REAL_MONTO entre 10 y 2000.', 403);
+  const activa = await env.DB.prepare("SELECT numero FROM reservas WHERE origen = 'prueba' AND mp_entorno = 'produccion' AND estado IN ('bloqueo','pendiente_pago','pago_en_proceso','pago_verificado') AND NOT EXISTS (SELECT 1 FROM devoluciones d WHERE d.reserva_id = reservas.id AND d.estado = 'realizada')").first();
+  if (activa) throw new ErrorUsuario('prueba_en_curso', `Ya hay una prueba productiva en curso (${activa.numero}). Terminala o dejala vencer antes de crear otra.`, 409);
+  const n = (await env.DB.prepare("SELECT COUNT(*) n FROM reservas WHERE mp_entorno = 'produccion' AND origen = 'prueba'").first()).n;
+  const ingreso = addDays('2035-01-05', n * 3), salida = addDays(ingreso, 2);
+  const id = crypto.randomUUID(), t = ahora(), vence = new Date(Date.now() + 30 * 60e3).toISOString(), acceso = await tokenAcceso(env, id);
+  let numero = null;
+  for (let i = 0; i < 4 && !numero; i++) {
+    const nn = numeroSolicitud(ingreso);
+    try {
+      await env.DB.batch([
+        env.DB.prepare(`INSERT INTO reservas (id, creada, actualizada, estado, ingreso, salida, noches, adultos, menores, huespedes, precio_noche, total, sena, saldo,
+          moneda, nombre, telefono, email, observaciones, vence_en, origen, numero, acceso_hash, modo, medio_pago, cm_proveedor, cm_estado, mp_entorno)
+          VALUES (?, ?, ?, 'bloqueo', ?, ?, 2, 1, 0, 1, ?, ?, ?, ?, 'ARS', 'PRUEBA PRODUCTIVA (dueños)', '-', '', ?, ?, 'prueba', ?, ?, 'instantanea', 'mercadopago', 'simulado', 'no_aplica', 'produccion')`)
+          .bind(id, t, t, ingreso, salida, monto, monto * 2, monto, monto, 'Cobro real de prueba creado por ' + quien, vence, nn, await sha256(acceso)),
+        ...listaNoches(ingreso, salida).map(f => env.DB.prepare('INSERT INTO noches (fecha, reserva_id) VALUES (?, ?)').bind(claveNoche(f, 'prueba'), id)),
+        evento(env, id, 'prueba_productiva_creada', { por: quien, monto })
+      ]);
+      numero = nn;
+    } catch (e) { if (!/numero/i.test(String(e && e.message))) throw e; }
+  }
+  const o = await generarOrden(env, id, acceso);
+  const r = await fila(env, id);
+  await avisarDuenos(env, `🧪💵 PRUEBA PRODUCTIVA creada por ${quien}: cobro REAL de ${fmtPesos(monto)} (${numero}). Pagala desde una cuenta compradora DISTINTA de la vendedora. No es una estadía.`);
+  return { numero, monto, checkout_url: r.mp_checkout_url, enlace: `${env.SITE_URL.replace(/\/$/, '')}/reserva.html?n=${encodeURIComponent(numero)}&a=${encodeURIComponent(acceso)}`, vence };
+}
+
+async function pruebaProductivaPagada(env, r) {
+  const t = ahora();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE reservas SET revision_manual = 1, excepcion = 'prueba_productiva', excepcion_avisada = 1, actualizada = ? WHERE id = ?").bind(t, r.id),
+    env.DB.prepare('DELETE FROM noches WHERE reserva_id = ?').bind(r.id),
+    env.DB.prepare(`INSERT INTO devoluciones (reserva_id, mp_order_id, mp_pago_id, monto, motivo, creada) VALUES (?, ?, NULL, ?, 'prueba_productiva', ?)
+      ON CONFLICT (mp_order_id, motivo) DO NOTHING`).bind(r.id, r.mp_order_id, r.pagado, t),
+    evento(env, r.id, 'prueba_productiva_pagada', { monto: r.pagado })
+  ]);
+  await avisarDuenos(env, [`🧪💵 PRUEBA PRODUCTIVA · pago REAL verificado en Mercado Pago: ${fmtPesos(r.pagado)} (${r.numero}, orden ${r.mp_order_id}).`,
+    'No es una estadía: no se confirmó ninguna reserva ni se bloqueó ninguna fecha.',
+    'Ahora devolvela: panel → Resumen → Devoluciones pendientes → «Devolver con Mercado Pago».', panelUrl(env)].filter(Boolean).join('\n'));
+  return 'prueba_productiva';
 }
 
 /* ---------- 3 bis) Sin gestor de canales: confirmación automática y bloqueo manual POSTERIOR ----------
@@ -541,7 +591,7 @@ export async function webhookGestor(req, env, token) {
 
 // Acciones del panel que mueven dinero o tocan órdenes de Mercado Pago. El Worker del panel NO tiene la credencial de
 // Mercado Pago: las delega al Worker público por un enlace interno entre Workers (service binding) con un secreto propio.
-const RUTA_CON_MP = /^\/api\/admin\/(devoluciones\/\d+\/ejecutar|reservas\/[0-9a-f-]{36}\/cancelar|arrepentimientos\/\d+\/aceptar)$/;
+const RUTA_CON_MP = /^\/api\/admin\/(devoluciones\/\d+\/ejecutar|reservas\/[0-9a-f-]{36}\/cancelar|arrepentimientos\/\d+\/aceptar|prueba-productiva)$/;
 export const esRutaInternaMP = p => RUTA_CON_MP.test(p);
 
 export async function apiAdminReservas(req, env, url, quien) {
@@ -551,6 +601,7 @@ export async function apiAdminReservas(req, env, url, quien) {
       headers: { 'content-type': 'application/json', 'x-interno': env.INTERNO_SECRETO, 'x-interno-quien': quien } });
     return new Response(await r.text(), { status: r.status, headers: { 'content-type': 'application/json; charset=utf-8', ...sinCache } });
   }
+  if (p === '/api/admin/prueba-productiva' && req.method === 'POST') return json(await crearPruebaProductiva(env, quien), 200, sinCache);
   if (p.startsWith('/api/admin/arrepentimientos')) { const ra = await apiArrepentimientos(req, env, url, quien); if (ra) return ra; }
   if (p.startsWith('/api/admin/bloqueos')) { const rb = await apiBloqueos(req, env, url, quien); if (rb) return rb; }
   if (p === '/api/admin/resumen' && req.method === 'GET') return json(await resumen(env), 200, sinCache);
@@ -603,6 +654,7 @@ async function resumen(env) {
       confirmacion_automatica_pruebas: env.CONFIRMACION_AUTOMATICA_PRUEBAS === 'true',
       retencion_mp_min: Number(env.RETENCION_MP_MINUTOS || 30), retencion_transferencia_h: Number(env.RETENCION_TRANSFERENCIA_HORAS || 48),
       telegram: !!(String(env.TELEGRAM_BOT_TOKEN || '').trim() && String(env.TELEGRAM_CHAT_ID || '').trim()),
+      prueba_real_habilitada: env.PRUEBA_REAL_HABILITADA === 'true', prueba_real_monto: Number(env.PRUEBA_REAL_MONTO || 0),
       modelo_calendario: env.MODELO_CALENDARIO || 'manual', anticipacion_minima_h: Number(env.ANTICIPACION_MINIMA_HORAS || 0),
       enlace_booking: (env.ENLACE_CALENDARIO_BOOKING || '').trim() || null, enlace_airbnb: (env.ENLACE_CALENDARIO_AIRBNB || '').trim() || null
     },

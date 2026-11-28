@@ -63,6 +63,9 @@ CONFIRMACION_AUTOMATICA_PRUEBAS = "true"
 # Modelo de calendarios: "manual" (sin gestor: con la seña verificada se confirma solo y después los dueños bloquean Booking y Airbnb a mano)
 # o "gestor" (Smoobu, solo si se contrata y verifica). La confirmación automática real se habilita con CONFIRMACION_AUTOMATICA.
 MODELO_CALENDARIO = "manual"
+# Prueba productiva controlada (cobro REAL mínimo, aislado del calendario). Solo se enciende con autorización expresa.
+PRUEBA_REAL_HABILITADA = "false"
+PRUEBA_REAL_MONTO = "100"
 ANTICIPACION_MINIMA_HORAS = "24"
 # Enlaces a los calendarios de Booking y Airbnb (copiarlos de la barra del navegador; vacíos = no se muestran)
 ENLACE_CALENDARIO_BOOKING = ""

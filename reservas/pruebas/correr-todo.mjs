@@ -23,7 +23,7 @@ const baterias = [
   ['solicitudes', 'pruebas/pruebas-solicitudes.mjs', { SOLICITUDES_HABILITADAS: 'true' }],
   ['reservas', 'pruebas/pruebas.mjs', {}],
   ['auto-produccion', 'pruebas/pruebas-automaticas.mjs', {}, 'produccion'],
-  ['auto-ical', 'pruebas/pruebas-automaticas.mjs', { PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true', ANTICIPACION_MINIMA_HORAS: 72 }, 'ical'],
+  ['auto-ical', 'pruebas/pruebas-automaticas.mjs', { PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true', ANTICIPACION_MINIMA_HORAS: 72, PRUEBA_REAL_HABILITADA: 'true', PRUEBA_REAL_MONTO: 100, MP_ACCESS_TOKEN_PROD: 'APP_USR-simulado-0123456789abcdef0123456789abcdef-1', MP_WEBHOOK_SECRET_PROD: 'secreto-webhook-produccion-simulado-0123456789' }, 'ical'],
   ['auto-smoobu', 'pruebas/pruebas-automaticas.mjs', { ...SMOOBU, SMOOBU_BLOQUEO_VERIFICADO: 'true', PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true' }, 'smoobu'],
   ['auto-smoobu-sin-verificar', 'pruebas/pruebas-automaticas.mjs', { ...SMOOBU, PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true' }, 'smoobu_sin_verificar'],
   ['auto-aislamiento', 'pruebas/pruebas-automaticas.mjs', { ...SMOOBU, SMOOBU_BLOQUEO_VERIFICADO: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true' }, 'aislamiento']
