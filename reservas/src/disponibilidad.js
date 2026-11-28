@@ -20,7 +20,7 @@
                 Booking y Airbnb: hasta comprobarlo en una prueba real, SMOOBU_BLOQUEO_VERIFICADO = "false".
   - "simulado": solo para reservas de PRUEBA. Nunca toca un gestor real, nunca afecta Booking ni Airbnb.
 */
-import { revisarEnVivo } from './index.js';
+import { revisarEnVivo, listaNoches } from './index.js';
 
 const TIMEOUT_MS = 8000;
 
@@ -35,11 +35,11 @@ function ical(env) {
   return {
     nombre: 'ical',
     bloqueaCanales: false,
-    async consultar({ ingreso, salida }) {
-      const v = await revisarEnVivo(env, ingreso, salida);
+    async consultar({ ingreso, salida, propia }) {
+      const v = await revisarEnVivo(env, ingreso, salida, propia ? listaNoches(ingreso, salida) : []);
       if (v.ocupadas_en.length) return { estado: 'ocupado', detalle: `ocupado en ${v.ocupadas_en.join(' y ')}` };
       if (v.fallaron.length) return { estado: 'duda', detalle: `sin respuesta de ${v.fallaron.join(', ')}` };
-      return { estado: 'libre', detalle: `consultado en vivo: ${v.consultadas.join(', ')}` };
+      return { estado: 'libre', detalle: `consultado en vivo: ${v.consultadas.join(', ')}${v.reflejos.length ? ` (en ${v.reflejos.join(' y ')} figura nuestro propio bloqueo exportado)` : ''}`, reflejo: v.reflejos.length > 0 };
     },
     async retener() { return { estado: 'no_aplica', detalle: 'iCal no permite retener fechas en Booking ni Airbnb' }; },
     async confirmar() { return { ok: true, detalle: 'sin gestor' }; },

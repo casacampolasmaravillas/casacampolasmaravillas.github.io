@@ -21,7 +21,7 @@ import {
   exigirModoPrueba, enviarTelegram, notificarHuesped, fmtFecha, fmtPesos, numeroSolicitud, claveNoche, mpFetch, fechaValida, esperarIdempotencia
 } from './index.js';
 import { proveedorPara } from './disponibilidad.js';
-import { reservasPausadas, cambiarPausa, ejecutarDevolucion, devolverSiCorresponde } from './operacion.js';
+import { reservasPausadas, cambiarPausa, ejecutarDevolucion, devolverSiCorresponde, leerConfig, escribirConfig } from './operacion.js';
 
 const enc = new TextEncoder();
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -97,7 +97,15 @@ export async function iniciarReserva(req, env, ctx, cors) {
   const prov = proveedorPara(env, { origen });
   const vivo = await prov.consultar({ ingreso: e.ingreso, salida: e.salida });
   if (vivo.estado === 'ocupado') throw new ErrorUsuario('no_disponible', 'Esas fechas acaban de ocuparse en otra plataforma. Elegí otras fechas.', 409);
-  if (vivo.estado !== 'libre') throw new ErrorUsuario('disponibilidad_no_verificada', 'No pudimos verificar la disponibilidad en este momento. Probá en unos minutos o usá «Necesito ayuda».', 503);
+  if (vivo.estado !== 'libre') {
+    const ult = await leerConfig(env, 'aviso_calendarios_falla');
+    if (!ult || Date.now() - Date.parse(ult) > 3600e3) {
+      await escribirConfig(env, 'aviso_calendarios_falla', ahora(), 'sistema');
+      await avisarDuenos(env, [`⚠️ ${esPrueba ? '🧪 PRUEBA · ' : ''}No se pudieron consultar los calendarios de Booking/Airbnb (${vivo.detalle}).`,
+        'Mientras falle, la web NO acepta reservas automáticas nuevas (el huésped ve «no pudimos verificar la disponibilidad»). Si persiste, revisá los enlaces iCal o usá el interruptor de emergencia.', panelUrl(env)].filter(Boolean).join('\n'));
+    }
+    throw new ErrorUsuario('disponibilidad_no_verificada', 'No pudimos verificar la disponibilidad en este momento. Probá en unos minutos o usá «Necesito ayuda».', 503);
+  }
 
   const id = crypto.randomUUID(), t = ahora();
   const segPrueba = esPrueba ? Number.parseInt(body.vence_en_segundos, 10) : NaN;
@@ -247,7 +255,7 @@ const TEXTO_ESTADO = {
   bloqueo: 'Fechas retenidas · falta pagar la seña',
   pendiente_pago: 'Fechas retenidas · falta pagar la seña',
   pago_en_proceso: 'Mercado Pago está procesando tu pago',
-  pago_verificado: 'Seña acreditada — pendiente de confirmación final de disponibilidad',
+  pago_verificado: 'Recibimos tu seña · verificación final de disponibilidad en curso',
   confirmada: 'Reserva confirmada',
   vencida: 'El plazo para pagar venció y las fechas se liberaron',
   cancelada: 'Reserva cancelada',
@@ -340,9 +348,9 @@ export async function marcarExcepcion(env, r, motivo, explicacion) {
 export async function intentarConfirmacion(env, id) {
   let r = await fila(env, id);
   if (!r || r.estado !== 'pago_verificado') return 'sin_cambios';
-  // MODELO MANUAL (por defecto, sin gestor de canales): la seña se verifica sola, pero la confirmación DEFINITIVA la hacen
-  // los dueños después de bloquear Booking y Airbnb. Nunca se confirma por el paso del tiempo.
-  if ((env.MODELO_CALENDARIO || 'manual') !== 'gestor') return bloqueoManualPendiente(env, r);
+  // MODELO SIN GESTOR (por defecto): con la seña verificada en Mercado Pago, se revalida y se CONFIRMA sola. Después los
+  // dueños bloquean Booking y Airbnb a mano (aviso por Telegram); ese bloqueo no condiciona la confirmación.
+  if ((env.MODELO_CALENDARIO || 'manual') !== 'gestor') return confirmarSinGestor(env, r);
   const autorizada = r.origen === 'prueba' ? env.CONFIRMACION_AUTOMATICA_PRUEBAS === 'true' : env.CONFIRMACION_AUTOMATICA === 'true';
   if (!autorizada) return marcarExcepcion(env, r, 'confirmacion_manual', `💰 Seña acreditada. La confirmación automática está apagada: confirmala desde el panel.`);
   if (await reservasPausadas(env)) return marcarExcepcion(env, r, 'pausa_de_emergencia', '💰 Seña acreditada, pero las reservas automáticas están en PAUSA de emergencia. Revisá y confirmá desde el panel.');
@@ -365,67 +373,84 @@ export async function intentarConfirmacion(env, id) {
   return confirmar(env, r, 'automatica');
 }
 
-/* ---------- 3 bis) Modelo manual: «Seña acreditada — pendiente de confirmación final de disponibilidad» ---------- */
-async function bloqueoManualPendiente(env, r) {
-  if (r.excepcion === 'bloqueo_manual_pendiente') return 'excepcion:bloqueo_manual_pendiente'; // ya avisado (webhook repetido, conciliación)
-  // Consulta en vivo de los calendarios importados de Booking y Airbnb. Es INFORMATIVA: iCal puede tener horas de demora,
-  // por eso nunca reemplaza el bloqueo manual. Si figuran ocupadas NO se libera ni se devuelve solo (podría ser el reflejo
-  // de esta misma reserva, que exportamos a las plataformas): se avisa como POSIBLE CONFLICTO y deciden los dueños
-  // («Hay conflicto» → devolución completa). Nunca se confirma.
-  let vivo = { estado: 'duda', detalle: 'no consultado' };
-  try { vivo = await proveedorPara(env, r).consultar({ ingreso: r.ingreso, salida: r.salida }); } catch (e) { vivo = { estado: 'duda', detalle: String(e && e.message || e).slice(0, 80) }; }
-  const t = ahora();
-  await env.DB.batch([
-    env.DB.prepare(`UPDATE reservas SET revision_manual = 1, excepcion = 'bloqueo_manual_pendiente', excepcion_avisada = 1, acreditada_en = COALESCE(acreditada_en, ?),
-      verificacion_vivo = ?, actualizada = ? WHERE id = ? AND estado = 'pago_verificado'`).bind(t, `${vivo.estado}: ${vivo.detalle || ''}`.slice(0, 200), t, r.id),
-    evento(env, r.id, 'bloqueo_manual_pendiente', { verificacion_en_vivo: vivo.estado, detalle: vivo.detalle || null })
-  ]);
-  await avisoBloqueo(env, await fila(env, r.id), false, vivo);
-  return 'excepcion:bloqueo_manual_pendiente';
+/* ---------- 3 bis) Sin gestor de canales: confirmación automática y bloqueo manual POSTERIOR ----------
+   Se confirma solo si: la confirmación automática está autorizada, no hay pausa de emergencia, la seña verificada en
+   Mercado Pago cubre la seña, las noches siguen retenidas en D1 para esta reserva y los calendarios importados de Booking
+   y Airbnb (consultados en vivo, sin contar el reflejo de nuestra propia exportación) no muestran otra reserva.
+   iCal NO es instantáneo: hasta que los dueños bloquean a mano existe riesgo de superposición. */
+async function confirmarSinGestor(env, r) {
+  const autorizada = r.origen === 'prueba' ? env.CONFIRMACION_AUTOMATICA_PRUEBAS === 'true' : env.CONFIRMACION_AUTOMATICA === 'true';
+  if (!autorizada) return marcarExcepcion(env, r, 'confirmacion_manual', '💰 Seña acreditada. La confirmación automática está apagada: confirmala desde el panel.');
+  if (await reservasPausadas(env)) return marcarExcepcion(env, r, 'pausa_de_emergencia', '💰 Seña acreditada, pero las reservas automáticas están en PAUSA de emergencia. Revisá y confirmá desde el panel.');
+  if (!(Number(r.pagado) >= Number(r.sena))) return marcarExcepcion(env, r, 'sena_incompleta', `Pago recibido por ${fmtPesos(r.pagado)}, menor que la seña (${fmtPesos(r.sena)}). No se confirmó.`);
+  const n = (await env.DB.prepare('SELECT COUNT(*) n FROM noches WHERE reserva_id = ?').bind(r.id).first()).n;
+  if (n !== r.noches) return marcarExcepcion(env, r, 'sin_retencion', 'Seña acreditada, pero las noches ya no figuran retenidas para esta reserva. No se confirmó: revisá el detalle.');
+  // Revisión inmediatamente antes de confirmar (la información más reciente disponible de cada plataforma).
+  let vivo;
+  try { vivo = await proveedorPara(env, r).consultar({ ingreso: r.ingreso, salida: r.salida, propia: true }); } catch (e) { vivo = { estado: 'duda', detalle: String(e && e.message || e).slice(0, 80) }; }
+  await env.DB.prepare('UPDATE reservas SET verificacion_vivo = ? WHERE id = ?').bind(`${vivo.estado}: ${vivo.detalle || ''}`.slice(0, 200), r.id).run();
+  if (vivo.estado === 'ocupado') return conflictoPostPago(env, r, 'ocupado_en_calendario_importado');
+  if (vivo.estado !== 'libre') {
+    // Sin respuesta de un calendario: si la reserva se inició hace poco (ahí se consultó en vivo y estaba libre) se
+    // confirma con advertencia; si es vieja (p. ej. transferencia de días), no se confirma a ciegas.
+    if (Date.now() - Date.parse(r.creada) > 2 * 3600e3) return marcarExcepcion(env, r, 'disponibilidad_dudosa', `Seña acreditada, pero no se pudieron consultar los calendarios (${vivo.detalle}). No se confirmó: revisá Booking y Airbnb y confirmá desde el panel.`);
+  }
+  return confirmar(env, r, 'automatica', vivo);
 }
 
-// Aviso PRIORITARIO por Telegram (y recordatorios hasta que se marquen los dos bloqueos). Si Telegram falla, no se marca
-// como avisado y la tarea automática vuelve a intentarlo.
-export async function avisoBloqueo(env, r, recordatorio, vivo) {
-  const faltan = [!r.bloqueado_booking_en && 'Booking', !r.bloqueado_airbnb_en && 'Airbnb'].filter(Boolean);
-  const horas = r.acreditada_en ? (Date.now() - Date.parse(r.acreditada_en)) / 36e5 : 0;
-  const plazo = Number(env.PLAZO_ATENCION_HORAS || 6), urgente = recordatorio && horas >= plazo;
+// Aviso PRIORITARIO de reserva confirmada (modelo sin gestor). Si Telegram falla no se marca como enviado y la tarea
+// automática lo reintenta cada minuto hasta que salga.
+export async function avisoConfirmada(env, r, vivo) {
+  const v = vivo || {};
   const texto = [
-    `${urgente ? '🚨🚨 URGENTE' : recordatorio ? '⏰ RECORDATORIO' : '🔴'} ${etiqueta(r)} · ACCIÓN NECESARIA: bloquear ${faltan.length ? faltan.join(' y ') : 'Booking y Airbnb'}`,
-    `Seña acreditada: ${fmtPesos(r.pagado || r.sena)} · ${r.nombre} · ${r.telefono}`,
-    `${fmtFecha(r.ingreso)} → ${fmtFecha(r.salida)} (salida) · ${r.noches} noches · ${r.huespedes} huéspedes`,
-    vivo && vivo.estado === 'duda' ? `⚠️ No se pudieron consultar en vivo los calendarios importados (${vivo.detalle}). Revisá con cuidado.` : null,
-    vivo && vivo.estado === 'ocupado' ? `🚨 POSIBLE CONFLICTO: los calendarios importados muestran esas fechas ocupadas (${vivo.detalle}). Revisá si hay otra reserva; si la hay, tocá «Hay conflicto» en el panel (se ofrece devolver el 100 %).` : null,
-    recordatorio ? `Pendiente hace ${Math.floor(horas)} h${urgente ? ` (plazo de atención: ${plazo} h)` : ''}.` : null,
+    '✅ NUEVA RESERVA CONFIRMADA — CASA CAMPO LAS MARAVILLAS',
+    r.origen === 'prueba' ? '🧪 PRUEBA: no es una reserva real.' : null,
+    `Número de reserva: ${r.numero}`,
+    `Huésped: ${r.nombre} · ${r.telefono}`,
+    `Ingreso: ${fmtFecha(r.ingreso)}`,
+    `Salida: ${fmtFecha(r.salida)}`,
+    `Cantidad de huéspedes: ${r.huespedes} (${r.noches} noches)`,
+    `Total: ${fmtPesos(r.total)}`,
+    `Seña acreditada: ${fmtPesos(r.pagado || r.sena)} (${r.medio_pago === 'transferencia' ? 'transferencia' : 'Mercado Pago'})`,
+    `Saldo al ingresar: ${fmtPesos(r.saldo)}`,
+    '',
+    '⚠️ ACCIÓN NECESARIA: bloquear inmediatamente estas fechas en Booking y Airbnb.',
+    'El huésped ya recibió su confirmación. No es necesario verificar el pago ni confirmar nuevamente la reserva.',
+    v.estado && v.estado !== 'libre' ? `ℹ️ Al confirmar no respondió algún calendario (${v.detalle}); se confirmó porque estaba libre al iniciar la reserva. Revisá al bloquear.` : null,
+    v.reflejo ? 'ℹ️ Una plataforma ya mostraba estas fechas como bloqueo importado desde nuestra web (no es otra reserva).' : null,
     env.ENLACE_CALENDARIO_BOOKING ? `Booking: ${env.ENLACE_CALENDARIO_BOOKING}` : null,
-    env.ENLACE_CALENDARIO_AIRBNB ? `Airbnb: ${env.ENLACE_CALENDARIO_AIRBNB}` : null,
-    'Después marcá los dos bloqueos en el panel y tocá «Confirmar reserva». Si una plataforma ya tenía esas fechas ocupadas, tocá «Hay conflicto».',
-    panelUrl(env)
-  ].filter(Boolean).join('\n');
+    env.ENLACE_CALENDARIO_AIRBNB ? `Airbnb: ${env.ENLACE_CALENDARIO_AIRBNB}` : null
+  ].filter(x => x !== null).join('\n');
   const res = await avisarDuenos(env, texto);
   if (res && res.ok) await env.DB.prepare('UPDATE reservas SET aviso_bloqueo_en = ? WHERE id = ?').bind(ahora(), r.id).run();
   return res;
 }
 
+// Tarea automática: reenvía los avisos de reserva confirmada que Telegram no entregó (hasta 7 días).
 export async function recordarBloqueos(env) {
-  const cada = Number(env.RECORDATORIO_BLOQUEO_MIN ?? 30) * 60e3;
-  const limite = new Date(Date.now() - cada).toISOString();
-  const { results } = await env.DB.prepare(`SELECT * FROM reservas WHERE estado = 'pago_verificado' AND excepcion = 'bloqueo_manual_pendiente'
-    AND (aviso_bloqueo_en IS NULL OR aviso_bloqueo_en <= ?) ORDER BY acreditada_en LIMIT 20`).bind(limite).all();
-  for (const r of results) await avisoBloqueo(env, r, true);
+  if ((env.MODELO_CALENDARIO || 'manual') === 'gestor') return;
+  const desde = new Date(Date.now() - 7 * 864e5).toISOString();
+  const { results } = await env.DB.prepare(`SELECT * FROM reservas WHERE estado = 'confirmada' AND acreditada_en IS NOT NULL AND aviso_bloqueo_en IS NULL
+    AND confirmada_en > ? ORDER BY confirmada_en LIMIT 20`).bind(desde).all();
+  for (const r of results) await avisoConfirmada(env, r);
 }
 
-async function confirmar(env, r, por) {
+async function confirmar(env, r, por, vivo) {
   const t = ahora();
   const res = await env.DB.prepare(`UPDATE reservas SET estado = 'confirmada', confirmada_en = ?, confirmada_por = ?, revision_manual = 0, excepcion = NULL,
-    cm_estado = CASE WHEN cm_estado = 'retenida' THEN 'confirmada' ELSE cm_estado END, actualizada = ? WHERE id = ? AND estado = 'pago_verificado'`).bind(t, por, t, r.id).run();
-  if (!res.meta.changes) return 'sin_cambios';
+    acreditada_en = COALESCE(acreditada_en, ?), cm_estado = CASE WHEN cm_estado = 'retenida' THEN 'confirmada' ELSE cm_estado END, actualizada = ?
+    WHERE id = ? AND estado = 'pago_verificado'`).bind(t, por, t, t, r.id).run();
+  if (!res.meta.changes) return 'sin_cambios'; // otra ejecución ya la confirmó (webhook repetido): no se repiten avisos
   await evento(env, r.id, 'reserva_confirmada', { por }).run();
   await notificarHuesped(env, 'reserva_confirmada', { numero: r.numero, telefono: r.telefono, email: r.email });
-  await avisarDuenos(env, [`✅ ${etiqueta(r)} · Reserva CONFIRMADA ${por === 'automatica' ? 'automáticamente' : 'por ' + por}`,
-    `${fmtFecha(r.ingreso)} → ${fmtFecha(r.salida)} · ${r.noches} noches · ${r.huespedes} huéspedes`,
-    `Seña ${fmtPesos(r.sena)} (${r.medio_pago === 'transferencia' ? 'transferencia' : 'Mercado Pago'}) · saldo ${fmtPesos(r.saldo)} al ingresar`,
-    `${r.nombre} · ${r.telefono}`, 'No hace falta hacer nada.'].join('\n'));
+  if ((env.MODELO_CALENDARIO || 'manual') !== 'gestor') {
+    await avisoConfirmada(env, await fila(env, r.id), vivo);
+  } else {
+    await avisarDuenos(env, [`✅ ${etiqueta(r)} · Reserva CONFIRMADA ${por === 'automatica' ? 'automáticamente' : 'por ' + por}`,
+      `${fmtFecha(r.ingreso)} → ${fmtFecha(r.salida)} · ${r.noches} noches · ${r.huespedes} huéspedes`,
+      `Seña ${fmtPesos(r.sena)} (${r.medio_pago === 'transferencia' ? 'transferencia' : 'Mercado Pago'}) · saldo ${fmtPesos(r.saldo)} al ingresar`,
+      `${r.nombre} · ${r.telefono}`, 'No hace falta hacer nada.'].join('\n'));
+  }
   return 'confirmada';
 }
 
@@ -558,7 +583,8 @@ const COLUMNAS = `id, numero, estado, origen, modo, medio_pago, ingreso, salida,
 async function resumen(env) {
   const hoy = new Date().toISOString().slice(0, 10);
   const [tareas, exc, pend, prox, devs] = await Promise.all([
-    env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado = 'pago_verificado' AND excepcion = 'bloqueo_manual_pendiente' ORDER BY acreditada_en LIMIT 50`).all(),
+    env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado = 'confirmada' AND acreditada_en IS NOT NULL AND salida >= ?
+      AND (bloqueado_booking_en IS NULL OR bloqueado_airbnb_en IS NULL) ORDER BY ingreso LIMIT 50`).bind(hoy).all(),
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE (revision_manual = 1 OR estado = 'conflicto') AND estado NOT IN ('vencida','cancelada')
       AND NOT (estado = 'pago_verificado' AND excepcion = 'bloqueo_manual_pendiente') ORDER BY actualizada DESC LIMIT 50`).all(),
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado IN ('bloqueo','pendiente_pago','pago_en_proceso') ORDER BY vence_en LIMIT 50`).all(),
@@ -575,8 +601,7 @@ async function resumen(env) {
       confirmacion_automatica_pruebas: env.CONFIRMACION_AUTOMATICA_PRUEBAS === 'true',
       retencion_mp_min: Number(env.RETENCION_MP_MINUTOS || 30), retencion_transferencia_h: Number(env.RETENCION_TRANSFERENCIA_HORAS || 48),
       telegram: !!(String(env.TELEGRAM_BOT_TOKEN || '').trim() && String(env.TELEGRAM_CHAT_ID || '').trim()),
-      modelo_calendario: env.MODELO_CALENDARIO || 'manual', plazo_atencion_h: Number(env.PLAZO_ATENCION_HORAS || 6),
-      recordatorio_bloqueo_min: Number(env.RECORDATORIO_BLOQUEO_MIN ?? 30), anticipacion_minima_h: Number(env.ANTICIPACION_MINIMA_HORAS || 0),
+      modelo_calendario: env.MODELO_CALENDARIO || 'manual', anticipacion_minima_h: Number(env.ANTICIPACION_MINIMA_HORAS || 0),
       enlace_booking: (env.ENLACE_CALENDARIO_BOOKING || '').trim() || null, enlace_airbnb: (env.ENLACE_CALENDARIO_AIRBNB || '').trim() || null
     },
     tareas_bloqueo: tareas.results, excepciones: exc.results, pendientes: pend.results, proximas: prox.results, devoluciones: devs.results
@@ -625,12 +650,12 @@ async function acreditarTransferencia(env, id, quien) {
 async function marcarBloqueo(env, id, quien, body) {
   const r = await fila(env, id);
   if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
-  if (r.estado !== 'pago_verificado') throw new ErrorUsuario('estado_invalido', `Solo se marcan bloqueos de reservas con la seña acreditada y sin confirmar (está "${r.estado}").`, 409);
+  if (!['pago_verificado', 'confirmada'].includes(r.estado)) throw new ErrorUsuario('estado_invalido', `Solo se registran bloqueos de reservas pagadas o confirmadas (está "${r.estado}").`, 409);
   const canal = body.canal === 'booking' ? 'booking' : body.canal === 'airbnb' ? 'airbnb' : null;
   if (!canal) throw new ErrorUsuario('canal_invalido', 'Canal inválido.');
   const hecho = body.hecho !== false, t = ahora();
   await env.DB.batch([
-    env.DB.prepare(`UPDATE reservas SET bloqueado_${canal}_en = ?, bloqueado_${canal}_por = ?, actualizada = ? WHERE id = ? AND estado = 'pago_verificado'`)
+    env.DB.prepare(`UPDATE reservas SET bloqueado_${canal}_en = ?, bloqueado_${canal}_por = ?, actualizada = ? WHERE id = ? AND estado IN ('pago_verificado', 'confirmada')`)
       .bind(hecho ? t : null, hecho ? quien : null, t, id),
     evento(env, id, hecho ? `bloqueado_en_${canal}` : `bloqueo_${canal}_desmarcado`, { por: quien })
   ]);
@@ -643,7 +668,7 @@ async function marcarBloqueo(env, id, quien, body) {
 async function reportarConflicto(env, id, quien, body) {
   const r = await fila(env, id);
   if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
-  if (r.estado !== 'pago_verificado') throw new ErrorUsuario('estado_invalido', `Solo se reporta un conflicto en reservas pagadas sin confirmar (está "${r.estado}").`, 409);
+  if (!['pago_verificado', 'confirmada'].includes(r.estado)) throw new ErrorUsuario('estado_invalido', `Solo se reporta un conflicto en reservas pagadas (está "${r.estado}").`, 409);
   await evento(env, id, 'conflicto_reportado_por_duenos', { por: quien, nota: String(body.nota || '').slice(0, 300) || null }).run();
   return { numero: r.numero, resultado: await conflictoPostPago(env, r, 'conflicto_reportado_por_duenos') };
 }
@@ -653,14 +678,11 @@ async function confirmarManual(env, id, quien) {
   if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
   if (r.estado !== 'pago_verificado') throw new ErrorUsuario('estado_invalido', `Solo se confirman reservas con la seña acreditada (está "${r.estado}").`, 409);
   if ((env.MODELO_CALENDARIO || 'manual') !== 'gestor') {
-    // Confirmación DEFINITIVA del modelo manual: exige los dos bloqueos y revalida (no con iCal: el bloqueo que acaban de
-    // hacer los dueños aparecería como ocupado) que la seña siga acreditada y las noches sigan retenidas para esta reserva.
-    const faltan = [!r.bloqueado_booking_en && 'Booking', !r.bloqueado_airbnb_en && 'Airbnb'].filter(Boolean);
-    if (faltan.length) throw new ErrorUsuario('falta_bloqueo', `Antes de confirmar marcá el bloqueo en ${faltan.join(' y ')}.`, 409);
+    // Confirmación manual (solo para excepciones): revalida que la seña siga acreditada y las noches sigan retenidas.
     if (!(r.pagado >= r.sena)) throw new ErrorUsuario('sin_sena', 'La seña no figura acreditada por completo. No se confirmó.', 409);
     const n = (await env.DB.prepare('SELECT COUNT(*) n FROM noches WHERE reserva_id = ?').bind(id).first()).n;
     if (n !== r.noches) throw new ErrorUsuario('sin_retencion', 'Las noches ya no están retenidas para esta reserva. No se confirmó: revisá el detalle.', 409);
-    await evento(env, id, 'confirmacion_definitiva', { por: quien, booking: [r.bloqueado_booking_en, r.bloqueado_booking_por], airbnb: [r.bloqueado_airbnb_en, r.bloqueado_airbnb_por] }).run();
+    await evento(env, id, 'confirmacion_manual', { por: quien }).run();
     return { numero: r.numero, resultado: await confirmar(env, r, quien) };
   }
   if (r.cm_estado === 'retenida') { const conf = await proveedorPara(env, r).confirmar(r); await evento(env, id, 'gestor_confirmacion_manual', conf).run(); }
@@ -682,7 +704,6 @@ async function cancelarPorDueno(env, id, quien, body) {
 async function resolverExcepcion(env, id, quien, body) {
   const r = await fila(env, id);
   if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
-  if (r.excepcion === 'bloqueo_manual_pendiente' && r.estado === 'pago_verificado') throw new ErrorUsuario('estado_invalido', 'Esta reserva espera los bloqueos en Booking y Airbnb: marcá las dos casillas y confirmala, o tocá «Hay conflicto».', 409);
   await env.DB.batch([
     env.DB.prepare('UPDATE reservas SET revision_manual = 0, excepcion = NULL, actualizada = ? WHERE id = ?').bind(ahora(), id),
     evento(env, id, 'excepcion_resuelta', { por: quien, nota: String(body.nota || '').slice(0, 300) || null, era: r.excepcion })

@@ -1109,13 +1109,15 @@ function parseIcalSimple(texto) {
   const lineas = texto.replace(/\r\n/g, '\n').replace(/\n[ \t]/g, '').split('\n'), out = []; let ev = null;
   for (const l of lineas) {
     if (l === 'BEGIN:VEVENT') ev = {};
-    else if (l === 'END:VEVENT') { if (ev && ev.desde && ev.estado !== 'CANCELLED') out.push({ desde: ev.desde, hasta: ev.hasta && ev.hasta > ev.desde ? ev.hasta : addDays(ev.desde, 1) }); ev = null; }
+    else if (l === 'END:VEVENT') { if (ev && ev.desde && ev.estado !== 'CANCELLED') out.push({ desde: ev.desde, hasta: ev.hasta && ev.hasta > ev.desde ? ev.hasta : addDays(ev.desde, 1), resumen: ev.resumen || '', uid: ev.uid || '' }); ev = null; }
     else if (ev) {
       const i = l.indexOf(':'); if (i < 0) continue;
       const k = l.slice(0, i).split(';')[0].toUpperCase(), v = l.slice(i + 1).trim(), m = v.match(/^(\d{4})(\d{2})(\d{2})/);
       if (k === 'DTSTART' && m) ev.desde = `${m[1]}-${m[2]}-${m[3]}`;
       if (k === 'DTEND' && m) ev.hasta = `${m[1]}-${m[2]}-${m[3]}`;
       if (k === 'STATUS') ev.estado = v.toUpperCase();
+      if (k === 'SUMMARY') ev.resumen = v.slice(0, 120);
+      if (k === 'UID') ev.uid = v.slice(0, 200);
     }
   }
   return out;
@@ -1129,9 +1131,27 @@ function fuentesIcal(env) {
   if (a) { for (let i = f.length - 1; i >= 0; i--) if (f[i].nombre === 'airbnb') f.splice(i, 1); f.push({ nombre: 'airbnb', url: a }); }
   return f;
 }
-export async function revisarEnVivo(env, ingreso, salida) {
-  const fuentes = fuentesIcal(env), noches = listaNoches(ingreso, salida), resultado = { ocupadas_en: [], fallaron: [], consultadas: [] };
+// Noches que NOSOTROS exportamos a Booking y Airbnb (reservas web reales y directas de casa.json). Si una plataforma
+// las devuelve en su propio calendario (reflejo de nuestra exportación), no son una reserva externa.
+async function nochesExportadas(env) {
+  const [{ results }, casa] = await Promise.all([env.DB.prepare("SELECT fecha FROM noches WHERE fecha NOT LIKE 'P:%'").all(), datosCasa(env)]);
+  const s = new Set(results.map(x => x.fecha));
+  for (const b of casa.ocupadas || []) if (b && fechaValida(b.desde) && fechaValida(b.hasta)) for (const d of listaNoches(b.desde, b.hasta)) s.add(d);
+  return s;
+}
+// Un bloque importado es "reflejo propio" si trae nuestro identificador, o si figura como simple bloqueo
+// («Not available», no una reserva) y todas sus noches son noches que exportamos nosotros.
+// LÍMITE: por fechas solas no se puede distinguir con certeza. Ante la duda se trata como CONFLICTO: cualquier bloque
+// marcado como reserva («Reserved») o como cierre de Booking («CLOSED - Not available»), que también usa para sus reservas.
+const esReflejo = (b, propias) => /casacampolasmaravillas/i.test(b.uid || '')
+  || (/not available|no disponible|blocked|bloquead/i.test(b.resumen || '') && !/closed|reserv/i.test(b.resumen || '')
+    && listaNoches(b.desde, b.hasta).every(d => propias.has(d)));
+// extraPropias: noches de la reserva que se está confirmando (ya exportadas a las plataformas si es real).
+export async function revisarEnVivo(env, ingreso, salida, extraPropias = []) {
+  const fuentes = fuentesIcal(env), noches = listaNoches(ingreso, salida), resultado = { ocupadas_en: [], fallaron: [], consultadas: [], reflejos: [] };
   if (!fuentes.length) { resultado.fallaron.push('sin calendarios configurados'); return resultado; }
+  const propias = await nochesExportadas(env).catch(() => new Set());
+  for (const d of extraPropias) propias.add(d);
   await Promise.all(fuentes.map(async f => {
     try {
       const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 8000);
@@ -1139,8 +1159,12 @@ export async function revisarEnVivo(env, ingreso, salida) {
       const t = await r.text();
       if (!r.ok || !t.includes('BEGIN:VCALENDAR') || !t.includes('END:VCALENDAR')) throw new Error('respuesta inválida');
       resultado.consultadas.push(f.nombre);
-      const ocup = new Set(); for (const b of parseIcalSimple(t)) for (const d of listaNoches(b.desde, b.hasta)) ocup.add(d);
-      if (noches.some(d => ocup.has(d))) resultado.ocupadas_en.push(f.nombre);
+      let ocupado = false, reflejo = false;
+      for (const b of parseIcalSimple(t)) {
+        if (!listaNoches(b.desde, b.hasta).some(d => noches.includes(d))) continue;
+        if (esReflejo(b, propias)) reflejo = true; else ocupado = true;
+      }
+      if (ocupado) resultado.ocupadas_en.push(f.nombre); else if (reflejo) resultado.reflejos.push(f.nombre);
     } catch { resultado.fallaron.push(f.nombre); }
   }));
   return resultado;

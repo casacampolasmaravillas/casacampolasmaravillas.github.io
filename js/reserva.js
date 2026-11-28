@@ -75,7 +75,7 @@
         <button type="button" class="btn btn--sm" id="copiar-alias">Copiar alias</button></div>
         <p>Cuando verifiquemos la acreditación, tu reserva se confirma y lo vas a ver en esta misma página.</p>${botonAyuda('Avisar que ya transferí')}</div>`;
     }
-    if (v.estado === 'pago_verificado') acciones += '<p class="res__aviso">Recibimos tu seña. Ahora hacemos la <b>confirmación final de disponibilidad</b> en todas las plataformas donde publicamos la casa. <b>Tu reserva todavía no está confirmada:</b> esta página se actualiza sola y te avisamos apenas esté lista. Si por algún motivo no pudiéramos confirmarla, te devolvemos el 100 % de la seña.</p>';
+    if (v.estado === 'pago_verificado') acciones += '<p class="res__aviso">Recibimos tu seña y estamos haciendo una verificación final de disponibilidad. <b>Tu reserva todavía no está confirmada:</b> esta página se actualiza sola. Si por algún motivo no pudiéramos confirmarla, te devolvemos el 100 % de la seña.</p>';
     if (v.estado === 'vencida' || v.estado === 'cancelada') acciones += `<p>${v.estado === 'vencida' ? 'No se acreditó la seña dentro del plazo y las fechas se liberaron.' : 'La reserva quedó sin efecto y las fechas se liberaron.'} Si las fechas siguen libres, podés reservarlas de nuevo con tus datos ya cargados.</p>
       <button type="button" class="btn" id="reintentar">Volver a intentar</button>`;
     if (v.estado === 'conflicto') acciones += (v.devolucion && v.devolucion.estado === 'realizada'
@@ -165,7 +165,7 @@
     const enCurso = v.estado === 'pago_en_proceso' || (params.get('pago') && ['bloqueo', 'pendiente_pago'].includes(v.estado));
     if (enCurso && sondeos < 60) { sondeos++; setTimeout(cargar, sondeos < 15 ? 4000 : 15000); }
     // Seña acreditada esperando la confirmación final de los dueños: se revisa cada minuto (sin límite mientras la página esté abierta).
-    else if (v.estado === 'pago_verificado') setTimeout(cargar, 60000);
+    else if (v.estado === 'pago_verificado') { sondeos++; setTimeout(cargar, sondeos < 20 ? 5000 : 60000); }
   }
   document.addEventListener('click', e => { if (e.target.closest('[data-ayuda]')) { e.preventDefault(); ayudar(ultima && ultima.numero); } });
 

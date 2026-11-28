@@ -34,11 +34,9 @@ MODO_RESERVA = "whatsapp"
 PROVEEDOR_DISPONIBILIDAD = "ical"
 CONFIRMACION_AUTOMATICA = "false"
 CONFIRMACION_AUTOMATICA_PRUEBAS = "true"
-# Modelo de calendarios: "manual" (sin gestor de canales: los dueños bloquean Booking y Airbnb a mano y confirman en el panel)
-# o "gestor" (Smoobu, solo si se contrata y verifica). En "manual" NUNCA se confirma solo ni por el paso del tiempo.
+# Modelo de calendarios: "manual" (sin gestor: con la seña verificada se confirma solo y después los dueños bloquean Booking y Airbnb a mano)
+# o "gestor" (Smoobu, solo si se contrata y verifica). La confirmación automática real se habilita con CONFIRMACION_AUTOMATICA.
 MODELO_CALENDARIO = "manual"
-PLAZO_ATENCION_HORAS = "6"
-RECORDATORIO_BLOQUEO_MIN = "30"
 ANTICIPACION_MINIMA_HORAS = "24"
 # Enlaces a los calendarios de Booking y Airbnb (copiarlos de la barra del navegador; vacíos = no se muestran)
 ENLACE_CALENDARIO_BOOKING = ""

@@ -51,7 +51,7 @@ http.createServer(async (req, res) => {
   const mi = url.pathname.match(/^\/ical\/(booking|airbnb)\.ics$/);
   if (mi) {
     if ((ical.fallar || []).includes(mi[1])) { res.writeHead(503); return res.end('error'); }
-    const ev = (ical[mi[1]] || []).map((b, i) => `BEGIN:VEVENT\r\nUID:${mi[1]}${i}\r\nDTSTART;VALUE=DATE:${b.desde.replace(/-/g, '')}\r\nDTEND;VALUE=DATE:${b.hasta.replace(/-/g, '')}\r\nSUMMARY:Reserved\r\nEND:VEVENT\r\n`).join('');
+    const ev = (ical[mi[1]] || []).map((b, i) => `BEGIN:VEVENT\r\nUID:${mi[1]}${i}\r\nDTSTART;VALUE=DATE:${b.desde.replace(/-/g, '')}\r\nDTEND;VALUE=DATE:${b.hasta.replace(/-/g, '')}\r\nSUMMARY:${b.summary || 'Reserved'}\r\nEND:VEVENT\r\n`).join('');
     res.writeHead(200, { 'content-type': 'text/calendar' }); return res.end(`BEGIN:VCALENDAR\r\nVERSION:2.0\r\n${ev}END:VCALENDAR\r\n`);
   }
   // --- Claves públicas de Cloudflare Access simuladas (JWKS) ---
