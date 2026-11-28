@@ -490,6 +490,7 @@ async function diagnosticoProduccion(env) {
   if (tk) { const r = await mpFetch(env, '/users/me', { prod: true }); cuenta = !r.ok ? 'rechazado_http_' + r.status : (((r.data && r.data.tags) || []).includes('test_user') ? 'cuenta_de_prueba' : 'produccion'); if (r.ok && r.data) datos = { id: r.data.id, apodo: r.data.nickname, pais: r.data.site_id }; }
   return { token_cargado: !!tk, token_formato: tk ? /^APP_USR-/.test(tk) : null, token_huella: await huella(tk), cuenta,
     cuenta_datos: datos, webhook_secreto_cargado: !!ws, webhook_secreto_huella: await huella(ws), ultimo_webhook_productivo_valido: await leerConfig(env, 'ultimo_webhook_prod'),
+    ultimo_webhook_intento: JSON.parse(await leerConfig(env, 'ultimo_webhook_intento') || 'null'), ultimo_webhook_procesado: JSON.parse(await leerConfig(env, 'ultimo_webhook_procesado') || 'null'),
     mp_modo: env.MP_MODO || 'prueba', pagos_habilitados: env.PAGOS_HABILITADOS === 'true', prueba_real_habilitada: env.PRUEBA_REAL_HABILITADA === 'true', prueba_real_monto: Number(env.PRUEBA_REAL_MONTO || 0) };
 }
 
@@ -611,12 +612,14 @@ function igualesTiempoConstante(a, b) {
 export async function validarFirma(env, xSignature, xRequestId, dataId) {
   // Cada entorno de Mercado Pago (prueba / productivo) tiene su propia clave secreta de webhooks.
   let ultimo = { ok: false, motivo: 'sin_secreto' };
+  const porSecreto = {};
   for (const [entorno, s] of [['prueba', env.MP_WEBHOOK_SECRET], ['produccion', env.MP_WEBHOOK_SECRET_PROD]]) {
-    const secreto = String(s || '').trim(); if (!secreto) continue;
+    const secreto = String(s || '').trim(); if (!secreto) { porSecreto[entorno] = 'no_cargado'; continue; }
     ultimo = await validarFirmaCon(secreto, env, xSignature, xRequestId, dataId);
-    if (ultimo.ok) return { ...ultimo, entorno };
+    porSecreto[entorno] = ultimo.ok ? 'valida' : ultimo.motivo;
+    if (ultimo.ok) return { ...ultimo, entorno, porSecreto };
   }
-  return ultimo;
+  return { ...ultimo, porSecreto };
 }
 async function validarFirmaCon(secreto, env, xSignature, xRequestId, dataId) {
   if (!xSignature) return { ok: false, motivo: 'sin_firma' };
@@ -642,7 +645,8 @@ async function validarFirmaCon(secreto, env, xSignature, xRequestId, dataId) {
   if (!coincidio) return { ok: false, motivo: 'firma_no_coincide', detalle: { ts_segundos: ts.length <= 10, con_request_id: !!xRequestId, largo_v1: v1.length } };
   // Ventana amplia (24 h por defecto): un aviso reenviado no puede cambiar nada, porque siempre se consulta el estado real.
   const tol = Number(env.MP_FIRMA_TOLERANCIA_SEG || 86400);
-  if (Math.abs(Date.now() / 1000 - Number(ts)) > tol) return { ok: false, motivo: 'firma_vencida' };
+  const tsSeg = ts.length >= 13 ? Number(ts) / 1000 : Number(ts);
+  if (Math.abs(Date.now() / 1000 - tsSeg) > tol) return { ok: false, motivo: 'firma_vencida' };
   return { ok: true, variante: coincidio };
 }
 
@@ -654,7 +658,14 @@ async function recibirWebhook(req, env, ctx) {
   const dataId = (url.searchParams.get('data.id') || (body.data && body.data.id) || '').toString().trim();
   const tipo = (url.searchParams.get('type') || body.type || url.searchParams.get('topic') || '').toString();
   const requestId = req.headers.get('x-request-id') || '';
-  const firma = await validarFirma(env, req.headers.get('x-signature'), requestId, dataId);
+  const xsig = req.headers.get('x-signature') || '';
+  const firma = await validarFirma(env, xsig, requestId, dataId);
+  const tsTxt = (xsig.match(/(?:^|,)\s*ts=(\d+)/) || [])[1] || '';
+  await escribirConfig(env, 'ultimo_webhook_intento', JSON.stringify({
+    fecha: ahora(), tipo: tipo || null, data_id: !dataId ? 'vacio' : /^\d+$/.test(dataId) ? 'numerico' : /^ORD/i.test(dataId) ? 'orden' : 'otro',
+    con_firma: !!xsig, con_request_id: !!requestId, ts_digitos: tsTxt.length || null,
+    resultado: firma.ok ? 'firma_valida' : 'rechazado_401', entorno: firma.entorno || null, motivo: firma.ok ? null : firma.motivo, por_secreto: firma.porSecreto || null
+  }), 'mercadopago').catch(() => {});
   if (!firma.ok) {
     console.warn('Webhook de Mercado Pago rechazado', firma.motivo, requestId, JSON.stringify(firma.detalle || {}));
     return json({ error: 'firma_invalida' }, 401, {});
@@ -685,6 +696,8 @@ async function procesarAviso(env, avisoId) {
       }
     }
     const resultado = orderId ? await conciliarOrden(env, orderId) : 'sin_orden';
+    await escribirConfig(env, 'ultimo_webhook_procesado', JSON.stringify({ fecha: ahora(), tipo: a.tipo, data_id: /^\d+$/.test(a.data_id) ? 'numerico' : /^ORD/i.test(a.data_id) ? 'orden' : 'otro',
+      resultado, explicacion: resultado === 'orden_inexistente' ? 'La notificación es auténtica, pero ese ID no corresponde a ninguna orden (normal en una simulación). No se registró ningún pago.' : resultado === 'ok' ? 'Orden consultada en Mercado Pago y estado aplicado.' : null }), 'mercadopago').catch(() => {});
     await env.DB.prepare('UPDATE avisos_mp SET procesado = 1, procesado_en = ?, intentos = intentos + 1, error = ? WHERE id = ?')
       .bind(ahora(), resultado === 'ok' ? null : resultado, avisoId).run();
   } catch (e) {

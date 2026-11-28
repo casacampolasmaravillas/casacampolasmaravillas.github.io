@@ -362,6 +362,17 @@ if (ESC === 'ical') {
   ok((await (await fetch(BASE + '/api/pruebas/mp-produccion')).json()).ultimo_webhook_productivo_valido, 'el diagnóstico registra que llegó un webhook productivo con firma válida');
   const falsa = await fetch(`${BASE}/api/webhooks/mercadopago?data.id=${dp2.mp_order_id}&type=order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': reqId, 'x-signature': `ts=${tsW},v1=${'0'.repeat(64)}` }, body: '{}' });
   ok(falsa.status === 401, 'webhook con firma falsa: rechazado');
+  // Simulación del panel de Mercado Pago: ID ficticio 123456, firma productiva y ts en milisegundos
+  const reqS = crypto.randomUUID(), tsMs = String(Date.now());
+  const firmaS = crypto.createHmac('sha256', SECRETO_PROD).update(`id:123456;request-id:${reqS};ts:${tsMs};`).digest('hex');
+  const sim = await fetch(`${BASE}/api/webhooks/mercadopago?data.id=123456&type=order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': reqS, 'x-signature': `ts=${tsMs},v1=${firmaS}` }, body: JSON.stringify({ action: 'order.processed', type: 'order', data: { id: '123456' } }) });
+  await esperar(2000);
+  const dg = await (await fetch(BASE + '/api/pruebas/mp-produccion')).json();
+  ok(sim.status === 200 && dg.ultimo_webhook_intento.resultado === 'firma_valida' && dg.ultimo_webhook_intento.entorno === 'produccion' && dg.ultimo_webhook_intento.ts_digitos === 13, 'simulación con ID ficticio y marca de tiempo en milisegundos: 200, firma productiva válida');
+  ok(dg.ultimo_webhook_procesado && dg.ultimo_webhook_procesado.resultado === 'orden_inexistente', 'el ID ficticio se consulta a Mercado Pago y NO se trata como pago (orden inexistente)');
+  const mala = await fetch(`${BASE}/api/webhooks/mercadopago?data.id=123456&type=order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': reqS, 'x-signature': `ts=${tsMs},v1=${'a'.repeat(64)}` }, body: '{}' });
+  const dg2 = await (await fetch(BASE + '/api/pruebas/mp-produccion')).json();
+  ok(mala.status === 401 && dg2.ultimo_webhook_intento.resultado === 'rechazado_401' && dg2.ultimo_webhook_intento.por_secreto.produccion === 'firma_no_coincide' && !JSON.stringify(dg2).includes('secreto-webhook'), 'firma incorrecta: 401 y el diagnóstico dice por qué, sin mostrar secretos');
   const devP = (await admin('/api/admin/resumen')).devoluciones.find(x => x.numero === pp.numero);
   ok((await admin(`/api/admin/devoluciones/${devP.id}/ejecutar`, {})).status === 200 && (await det(pp.numero)).devoluciones[0].estado === 'realizada', 'devolución completa ejecutada y verificada en Mercado Pago');
   ok((await admin(`/api/admin/devoluciones/${devP.id}/ejecutar`, {})).status === 409, 'no se puede devolver dos veces');
