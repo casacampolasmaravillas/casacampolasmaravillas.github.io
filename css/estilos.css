@@ -364,7 +364,8 @@ input[aria-invalid="true"] { border-color: var(--terra); }
 .nav__arrep-m { display: none; }
 @media (max-width: 720px) {
   .nav__links { display: none; }
-  .nav__arrep-m { display: inline-block; font-size: .72rem; font-weight: 500; color: #fff; text-decoration: none; border: 1px solid currentColor; border-radius: 999px; padding: .28rem .65rem; white-space: nowrap; opacity: .95; }
+  .nav__in { flex-wrap: wrap; row-gap: .15rem; }
+  .nav__arrep-m { display: block; flex-basis: 100%; order: 9; font-size: .72rem; font-weight: 500; letter-spacing: .02em; color: #fff; text-decoration: underline; text-underline-offset: 2px; opacity: .9; }
   .nav.is-solid .nav__arrep-m { color: var(--ink); }
   .nav .btn { display: none; }
   .hero { min-height: 88svh; }
