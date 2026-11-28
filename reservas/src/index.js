@@ -481,6 +481,23 @@ async function exigirModoPago(env, r) {
   if (!me.ok || ((me.data && me.data.tags) || []).includes('test_user')) throw new ErrorUsuario('cuenta_no_produccion', 'Las credenciales de producción no son válidas o son de una cuenta de prueba.', 403);
   cuentaProdOk = tk.slice(-10);
 }
+// Estado REAL en Mercado Pago de las pruebas productivas (solo lectura; sin datos personales ni secretos).
+async function estadoPruebasProductivas(env) {
+  const { results } = await env.DB.prepare("SELECT r.numero, r.estado, r.pagado, r.mp_order_id, (SELECT COUNT(*) FROM noches n WHERE n.reserva_id = r.id) noches, (SELECT group_concat(d.estado) FROM devoluciones d WHERE d.reserva_id = r.id) devoluciones FROM reservas r WHERE r.mp_entorno = 'produccion' AND r.origen = 'prueba' ORDER BY r.creada DESC LIMIT 5").all();
+  const out = [];
+  for (const r of results) {
+    let mp = null;
+    if (/^ORD/i.test(r.mp_order_id || '') && env.MP_ACCESS_TOKEN_PROD) {
+      const o = await mpFetch(env, '/v1/orders/' + encodeURIComponent(r.mp_order_id), { prod: true });
+      const d = o.data || {}, tx = d.transactions || {};
+      mp = o.ok ? { orden: d.status, detalle: d.status_detail, total: d.total_amount, pagado: d.total_paid_amount,
+        pagos: (tx.payments || []).map(p => ({ estado: p.status, detalle: p.status_detail, monto: p.amount })),
+        devoluciones: (tx.refunds || []).map(x => ({ estado: x.status, monto: x.amount })) } : { error_http: o.status };
+    }
+    out.push({ numero: r.numero, estado_local: r.estado, pagado_local: r.pagado, noches_retenidas: r.noches, devoluciones_locales: r.devoluciones, mercado_pago: mp });
+  }
+  return out;
+}
 // Diagnóstico sin secretos: si las credenciales de producción están cargadas y son válidas (para el script de carga).
 async function diagnosticoProduccion(env) {
   const tk = String(env.MP_ACCESS_TOKEN_PROD || '').trim(), ws = String(env.MP_WEBHOOK_SECRET_PROD || '').trim();
@@ -491,6 +508,7 @@ async function diagnosticoProduccion(env) {
   return { token_cargado: !!tk, token_formato: tk ? /^APP_USR-/.test(tk) : null, token_huella: await huella(tk), cuenta,
     cuenta_datos: datos, webhook_secreto_cargado: !!ws, webhook_secreto_huella: await huella(ws), ultimo_webhook_productivo_valido: await leerConfig(env, 'ultimo_webhook_prod'),
     ultimo_webhook_intento: JSON.parse(await leerConfig(env, 'ultimo_webhook_intento') || 'null'), ultimo_webhook_procesado: JSON.parse(await leerConfig(env, 'ultimo_webhook_procesado') || 'null'),
+    pruebas_productivas: await estadoPruebasProductivas(env),
     mp_modo: env.MP_MODO || 'prueba', pagos_habilitados: env.PAGOS_HABILITADOS === 'true', prueba_real_habilitada: env.PRUEBA_REAL_HABILITADA === 'true', prueba_real_monto: Number(env.PRUEBA_REAL_MONTO || 0) };
 }
 
