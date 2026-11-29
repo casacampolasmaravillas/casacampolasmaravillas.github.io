@@ -392,3 +392,13 @@ input[aria-invalid="true"] { border-color: var(--terra); }
   html { scroll-behavior: auto; }
   * { transition: none !important; }
 }
+
+/* Transferencia a Naranja X: subida del comprobante y WhatsApp destacado */
+.comp-subir { margin: 1rem 0; padding: 1rem; border: 1.5px dashed var(--sage); border-radius: 12px; display: grid; gap: .6rem; }
+.comp-subir label { display: grid; gap: .4rem; }
+.comp-subir input[type=file] { font: inherit; max-width: 100%; }
+.res__wa { margin: 0 0 1rem; }
+.normas { display: grid; gap: .9rem; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.normas article { background: var(--card, #fff); border-radius: 12px; padding: 1rem 1.1rem; }
+.normas h3 { font-size: 1.02rem; margin: 0 0 .35rem; }
+.normas p { margin: 0; }

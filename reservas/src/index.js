@@ -25,6 +25,7 @@ import { recordarDevoluciones, reconciliarGestor, leerConfig, escribirConfig } f
 import { bloquesManuales } from './bloqueos.js';
 import { cargarTarifas, validarVenta, cotizarDinamico, resumenPublico } from './tarifas.js';
 import { solicitarArrepentimiento, consultarArrepentimiento, recordarArrepentimientos } from './arrepentimiento.js';
+import { subirComprobante, vigilarTransferencias } from './transferencias.js';
 import { esRutaInternaMP, iniciarReserva, miReserva, pagarMiReserva, cancelarMiReserva, enviarAyuda, intentarConfirmacion, procesarGestor, webhookGestor, apiAdminReservas, modoReserva, avisarConflictoPago, recordarBloqueos } from './automatico.js';
 
 const MAX_NOCHES = 30;
@@ -42,6 +43,7 @@ export default {
       if (url.pathname === '/api/mi-reserva' && req.method === 'GET') return await miReserva(req, env, cors);
       if (url.pathname === '/api/mi-reserva/pagar' && req.method === 'POST') return await pagarMiReserva(req, env, cors);
       if (url.pathname === '/api/mi-reserva/cancelar' && req.method === 'POST') return await cancelarMiReserva(req, env, cors);
+      if (url.pathname === '/api/mi-reserva/comprobante' && req.method === 'POST') return await subirComprobante(req, env, cors);
       if (url.pathname === '/api/ayuda' && req.method === 'POST') return await enviarAyuda(req, env, cors);
       // Enlace interno desde el Worker del panel (service binding): solo las acciones con Mercado Pago, con secreto propio.
       if (esRutaInternaMP(url.pathname) && req.method === 'POST' && secretoInternoValido(req, env)) {
@@ -54,7 +56,9 @@ export default {
       if (url.pathname === '/api/tarifas' && req.method === 'GET') { const t = await cargarTarifas(env); return json(t ? { dinamicas: true, ...resumenPublico(t) } : { dinamicas: false }, 200, { ...cors, 'cache-control': 'public, max-age=60' }); }
       if (url.pathname === '/api/arrepentimiento' && req.method === 'POST') return await solicitarArrepentimiento(req, env, cors);
       if (url.pathname === '/api/arrepentimiento/consulta' && req.method === 'POST') return await consultarArrepentimiento(req, env, cors);
-      if (/^\/api\/pruebas\/(mp-produccion|huella-clave|turnstile)$/.test(url.pathname) && !(await claveDePruebaValida(req, env)) && !secretoInternoValido(req, env)) return json({ error: 'no_encontrado' }, 404, cors);
+      if (/^\/api\/pruebas\/(mp-produccion|huella-clave|turnstile|avisos-pendientes)$/.test(url.pathname) && !(await claveDePruebaValida(req, env)) && !secretoInternoValido(req, env)) return json({ error: 'no_encontrado' }, 404, cors);
+      // Solo pruebas (con la clave de pruebas): avisos de Mercado Pago recibidos que todavía no terminaron de procesarse.
+      if (url.pathname === '/api/pruebas/avisos-pendientes' && req.method === 'GET') return json(await env.DB.prepare('SELECT COUNT(*) n FROM avisos_mp WHERE procesado = 0 AND intentos = 0').first(), 200, cors);
       if (url.pathname === '/api/pruebas/mp-produccion' && req.method === 'GET') return json(await diagnosticoProduccion(env), 200, { ...cors, 'cache-control': 'no-store' });
       if (url.pathname === '/api/cotizar' && req.method === 'POST') {
         const esPrueba = await claveDePruebaValida(req, env);
@@ -93,8 +97,10 @@ export default {
   },
 
   // Tarea programada: libera bloqueos sin orden, reintenta avisos fallidos y concilia órdenes con Mercado Pago.
-  async scheduled(_ev, env, ctx) {
-    ctx.waitUntil(tareaProgramada(env));
+  // Se espera la tarea completa (en vez de dejarla en segundo plano con waitUntil): cada ejecución termina antes de
+  // devolver, dos ejecuciones no quedan superpuestas y quien la dispara (incluidas las pruebas) ve el resultado final.
+  async scheduled(_ev, env, _ctx) {
+    await tareaProgramada(env);
   }
 };
 
@@ -900,7 +906,7 @@ async function confirmarSiCorresponde(env, id) {
 async function tareaProgramada(env) {
   const tareas = [['vencer', () => vencerBloqueos(env)], ['avisos', () => reintentarAvisos(env)], ['conciliar', () => conciliarOrdenes(env)],
     ['notificaciones', () => reintentarNotificaciones(env)], ['gestor', () => procesarGestor(env)],
-    ['devoluciones', () => recordarDevoluciones(env)], ['conciliar_gestor', () => reconciliarGestor(env)], ['bloqueos', () => recordarBloqueos(env)], ['arrepentimientos', () => recordarArrepentimientos(env)]];
+    ['devoluciones', () => recordarDevoluciones(env)], ['conciliar_gestor', () => reconciliarGestor(env)], ['bloqueos', () => recordarBloqueos(env)], ['arrepentimientos', () => recordarArrepentimientos(env)], ['transferencias', () => vigilarTransferencias(env)]];
   for (const [nombre, f] of tareas) {
     try { await f(); } catch (e) { console.error('Tarea programada falló:', nombre, e && e.stack || e); }
   }
@@ -954,7 +960,8 @@ async function detallePrueba(id, req, env, cors) {
   if (!(await claveDePruebaValida(req, env))) return json({ error: 'no_encontrado' }, 404, cors);
   const r = await env.DB.prepare(`SELECT id, numero, estado, ingreso, salida, noches, total, sena, saldo, pagado, vence_en, mp_order_id, mp_estado,
     mp_estado_detalle, revision_manual, origen, modo, medio_pago, cm_proveedor, cm_ref, cm_estado, cm_intentos, excepcion, confirmada_por,
-    acreditada_en, aviso_bloqueo_en, verificacion_vivo, bloqueado_booking_en, bloqueado_airbnb_en, bloqueado_airbnb_por, mp_entorno
+    acreditada_en, aviso_bloqueo_en, verificacion_vivo, bloqueado_booking_en, bloqueado_airbnb_en, bloqueado_airbnb_por, mp_entorno,
+    comprobante_en, revision_limite, alerta_revision_en, monto_recibido, costo_procesamiento, saldo_cobrado_en, no_show_en, huespedes, (dni IS NOT NULL) tiene_dni, mayor_edad
     FROM reservas WHERE id = ? OR numero = ?`).bind(id, id).first();
   if (!r) return json({ error: 'no_encontrado' }, 404, cors);
   id = r.id; // se pudo buscar por número

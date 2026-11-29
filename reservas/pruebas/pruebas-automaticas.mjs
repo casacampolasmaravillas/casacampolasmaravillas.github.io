@@ -14,9 +14,13 @@ const ok = (c, m) => { console.log((c ? '  OK  ' : '  MAL ') + m); if (!c) falla
 const esperar = ms => new Promise(r => setTimeout(r, ms));
 const j = r => r.json();
 const fecha = d => new Date(Date.parse('2027-04-01') + d * 864e5).toISOString().slice(0, 10);
-let cursor = Math.floor(Math.random() * 40);
+// CURSOR_INICIAL fija el desfase para reproducir una corrida exacta (por defecto, al azar entre 0 y 39).
+let cursor = process.env.CURSOR_INICIAL ? Number(process.env.CURSOR_INICIAL) : Math.floor(Math.random() * 40);
+console.log('cursor inicial de fechas: ' + cursor);
 const fechas = (n = 2) => { const a = fecha(cursor), b = fecha(cursor + n); cursor += n + 1; return [a, b]; };
-const contacto = { nombre: 'Lucía Prueba', telefono: '2664 333444', email: 'lucia@example.com', acepto: true };
+const contacto = { nombre: 'Lucía Prueba', telefono: '2664 333444', email: 'lucia@example.com', acepto: true, mayor_edad: true };
+// Cada reserva con un titular distinto (DNI y teléfono), salvo que la prueba indique otro: así no choca el límite de una transferencia en curso por titular.
+const titularAzar = () => ({ dni: String(20000000 + crypto.randomInt(0, 29999999)), telefono: '2664 ' + crypto.randomInt(100000, 999999) });
 
 // --- Access simulado para el panel ---
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -30,19 +34,23 @@ const admin = (ruta, body) => fetch(PANEL + ruta, { method: body ? 'POST' : 'GET
 // --- helpers ---
 const reservar = async ([ingreso, salida], { medio = 'mercadopago', venceSeg, turnstile = 'ok', conClave = true, clave = crypto.randomUUID(), extra = {} } = {}) => {
   const r = await fetch(BASE + '/api/reservas', { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': clave, ...(conClave ? { 'x-clave-pruebas': CLAVE } : {}) },
-    body: JSON.stringify({ ingreso, salida, adultos: 2, menores: 1, ...contacto, medio_pago: medio, turnstile, ...(venceSeg ? { vence_en_segundos: venceSeg } : {}), ...extra }) });
+    body: JSON.stringify({ ingreso, salida, adultos: 2, menores: 1, ...contacto, ...titularAzar(), medio_pago: medio, turnstile, ...(venceSeg ? { vence_en_segundos: venceSeg } : {}), ...extra }) });
   return { status: r.status, ...(await j(r)) };
 };
 const mi = async acceso => { const r = await fetch(BASE + '/api/mi-reserva', { headers: { 'x-acceso': acceso } }); return { status: r.status, ...(await j(r)) }; };
 const det = numero => fetch(`${BASE}/api/pruebas/reservas/${numero}`, { headers: { 'x-clave-pruebas': CLAVE } }).then(j);
 const mpEstado = (order_id, c) => fetch(MP + '/__control/estado', { method: 'POST', body: JSON.stringify({ order_id, ...c }) }).then(j);
 const mpResumen = () => fetch(MP + '/__control/resumen').then(j);
-const cron = async () => { await fetch(BASE + '/__scheduled?cron=*/5+*+*+*+*'); await esperar(1200); };
+const cron = async () => { const r = await fetch(BASE + '/__scheduled?cron=*/5+*+*+*+*'); await r.text(); }; // devuelve cuando la tarea programada terminó
+// Espera la SEÑAL de fin del procesamiento en segundo plano de los avisos de Mercado Pago (no un tiempo fijo); falla si no termina en 30 s.
+const avisosListos = async () => { for (let i = 0; i < 300; i++) { const p = await fetch(BASE + '/api/pruebas/avisos-pendientes', { headers: { 'x-clave-pruebas': CLAVE } }).then(r => r.json()); if (p.n === 0) return; await esperar(100); } throw new Error('un aviso de Mercado Pago no terminó de procesarse en 30 s'); };
 const webhook = async orderId => {
   const reqId = crypto.randomUUID(), ts = Math.floor(Date.now() / 1000);
   const firma = crypto.createHmac('sha256', SECRETO).update(`id:${orderId};request-id:${reqId};ts:${ts};`).digest('hex');
   await fetch(`${BASE}/api/webhooks/mercadopago?data.id=${orderId}&type=order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': reqId, 'x-signature': `ts=${ts},v1=${firma}` }, body: JSON.stringify({ type: 'order', data: { id: orderId } }) });
-  await esperar(1800);
+  // Mercado Pago recibe 200 al instante y el servidor procesa el aviso en segundo plano: se espera la SEÑAL de fin
+  // (el aviso quedó procesado), no un tiempo fijo. Si no termina en 30 s, la prueba falla en voz alta.
+  await avisosListos();
 };
 const APROBADO = { status: 'processed', status_detail: 'accredited', pago: { status: 'processed', status_detail: 'accredited' } };
 const RECHAZADO = { status: 'action_required', status_detail: 'waiting_retry', pago: { status: 'failed', status_detail: 'rejected_by_issuer', paid_amount: '0.00' } };
@@ -146,7 +154,7 @@ if (ESC === 'produccion') {
   await pagar(r.numero, APROBADO); vv = await mi(r.acceso);
   await confirmarFinal(r.numero); vv = await mi(r.acceso);
   ok(vv.estado === 'confirmada' && vv.contacto_anfitrion && /^\d{10,15}$/.test(vv.contacto_anfitrion.whatsapp), 'confirmada con la seña acreditada: recién ahí se entrega el contacto del anfitrión');
-  ok(vv.confirmacion.sena_acreditada === vv.sena && vv.horarios && vv.horarios.ingreso && vv.confirmacion.direccion && vv.confirmacion.mapa, 'comprobante: seña acreditada, horarios de la configuración, dirección y mapa');
+  ok(vv.confirmacion.sena_acreditada === vv.sena && vv.horarios && vv.horarios.ingreso && vv.confirmacion.zona && vv.confirmacion.mapa && !vv.confirmacion.direccion && !vv.confirmacion.coordenadas, 'comprobante: seña acreditada, horarios, zona y ficha de Google Maps (sin dirección ni coordenadas no verificadas)');
   const ayuda = (body, h = {}) => fetch(BASE + '/api/ayuda', { method: 'POST', headers: { 'content-type': 'application/json', ...h }, body: JSON.stringify({ turnstile: 'ok', ...body }) }).then(async x => ({ status: x.status, ...(await x.json()) }));
   let t0 = (await telegram()).length;
   let ay = await ayuda({ nombre: 'Ana', contacto: 'ana@example.com', mensaje: 'Consulta' });
@@ -235,8 +243,8 @@ if (ESC === 'ical') {
   a = await admin('/api/admin/resumen'); ok(!a.tareas_bloqueo.some(x => x.id === id), 'con las dos casillas, la tarea desaparece del resumen');
   console.log('\n2) Transferencia (sin gestor)');
   r = await reservar(fechas(3), { medio: 'transferencia' });
-  a = await admin(`/api/admin/reservas/${(await det(r.numero)).id}/acreditar-transferencia`, {});
-  ok(a.status === 200 && a.resultado === 'confirmada', 'transferencia verificada por los dueños → confirmada automáticamente');
+  a = await admin(`/api/admin/reservas/${(await det(r.numero)).id}/acreditar-transferencia`, { monto: r.sena });
+  ok(a.status === 200 && a.resultado === 'confirmada', 'transferencia verificada por los dueños (con el importe) → confirmada');
   console.log('\n2b) Reflejo de nuestra propia exportación: no es conflicto');
   F = fechas(3); r = await reservar(F); await icalCtl({ airbnb: [{ desde: F[0], hasta: F[1], summary: 'Airbnb (Not available)' }] });
   let tg1 = (await telegram()).length; d = await pagar(r.numero, APROBADO);
@@ -248,7 +256,7 @@ if (ESC === 'ical') {
   tg1 = (await telegram()).length; d = await pagar(r.numero, APROBADO);
   ok(d.estado === 'conflicto' && d.noches_retenidas === 0 && d.devoluciones.length === 1, 'otra plataforma tomó las fechas: NO se confirma, se liberan las noches y queda la devolución del 100 %');
   ok((await nuevosTg(tg1)).some(t => /🚨/.test(t) && /CONFLICTO/.test(t)) && !(await nuevosTg(tg1)).some(t => /NUEVA RESERVA CONFIRMADA/.test(t) && t.includes(r.numero)), 'alerta urgente de conflicto (y ningún aviso de confirmación)');
-  let vc = await mi(r.acceso); ok(vc.estado === 'conflicto' && vc.devolucion && vc.devolucion.estado === 'en_curso' && !vc.contacto_anfitrion && !vc.confirmacion, 'el huésped ve que la devolución está EN CURSO (no realizada)');
+  let vc = await mi(r.acceso); ok(vc.estado === 'conflicto' && vc.devolucion && vc.devolucion.estado === 'en_curso' && !!vc.contacto_anfitrion && !vc.confirmacion, 'el huésped ve que la devolución está EN CURSO (no realizada) y tiene WhatsApp (pago aprobado)');
   await fetch(MP + '/__control/config', { method: 'POST', body: JSON.stringify({ fallarReembolsos: 1 }) });
   a = await admin(`/api/admin/devoluciones/${d.devoluciones[0].id}/ejecutar`, {});
   ok(a.status === 502 && (await mi(r.acceso)).devolucion.estado === 'en_curso', 'Mercado Pago falla al devolver: NO se marca como realizada');
@@ -265,7 +273,7 @@ if (ESC === 'ical') {
   tg1 = (await telegram()).length; d = await pagar(r.numero, APROBADO);
   ok(d.estado === 'pago_verificado' && d.excepcion === 'disponibilidad_no_verificada' && d.noches_retenidas === d.noches, 'calendario caído durante la confirmación: NO se confirma, el pago queda en revisión y las fechas siguen retenidas');
   ok((await nuevosTg(tg1)).some(t => /URGENTE/.test(t) && /no se pudo verificar la disponibilidad/.test(t)) && !(await nuevosTg(tg1)).some(t => /NUEVA RESERVA CONFIRMADA/.test(t) && t.includes(r.numero)), 'alerta URGENTE por Telegram (y ningún aviso de confirmación)');
-  let vr = await mi(r.acceso); ok(vr.estado === 'pago_verificado' && !vr.confirmacion && !vr.contacto_anfitrion, 'el huésped ve «verificación final en curso», sin comprobante definitivo ni WhatsApp');
+  let vr = await mi(r.acceso); ok(vr.estado === 'pago_verificado' && !vr.confirmacion && !!vr.contacto_anfitrion, 'el huésped ve «verificación final en curso», sin comprobante definitivo; WhatsApp habilitado por el pago aprobado');
   await icalCtl({});
   a = await admin(`/api/admin/reservas/${d.id}/confirmar`, {}); ok(a.status === 200 && a.resultado === 'confirmada', 'después de revisar, los dueños la confirman desde el panel');
   await icalCtl({ fallar: ['airbnb'] });
@@ -363,7 +371,7 @@ if (ESC === 'ical') {
   const firmaP = crypto.createHmac('sha256', SECRETO_PROD).update(`id:${dp2.mp_order_id};request-id:${reqId};ts:${tsW};`).digest('hex');
   let tgP = (await telegram()).length;
   const wr = await fetch(`${BASE}/api/webhooks/mercadopago?data.id=${dp2.mp_order_id}&type=order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': reqId, 'x-signature': `ts=${tsW},v1=${firmaP}` }, body: JSON.stringify({ type: 'order', data: { id: dp2.mp_order_id } }) });
-  await esperar(2000);
+  await avisosListos();
   dp2 = await det(pp.numero);
   ok(wr.status === 200 && dp2.estado === 'pago_verificado' && dp2.excepcion === 'prueba_productiva' && dp2.noches_retenidas === 0 && dp2.devoluciones.length === 1, 'webhook firmado con el secreto PRODUCTIVO → pago verificado; NO se confirma ninguna estadía y queda lista la devolución completa');
   const tgsP = await nuevosTg(tgP);
@@ -375,7 +383,7 @@ if (ESC === 'ical') {
   const reqS = crypto.randomUUID(), tsMs = String(Date.now());
   const firmaS = crypto.createHmac('sha256', SECRETO_PROD).update(`id:123456;request-id:${reqS};ts:${tsMs};`).digest('hex');
   const sim = await fetch(`${BASE}/api/webhooks/mercadopago?data.id=123456&type=order`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-request-id': reqS, 'x-signature': `ts=${tsMs},v1=${firmaS}` }, body: JSON.stringify({ action: 'order.processed', type: 'order', data: { id: '123456' } }) });
-  await esperar(2000);
+  await avisosListos();
   const dg = await (await fetch(BASE + '/api/pruebas/mp-produccion', { headers: { 'x-clave-pruebas': CLAVE } })).json();
   ok(sim.status === 200 && dg.ultimo_webhook_intento.resultado === 'firma_valida' && dg.ultimo_webhook_intento.entorno === 'produccion' && dg.ultimo_webhook_intento.ts_digitos === 13, 'simulación con ID ficticio y marca de tiempo en milisegundos: 200, firma productiva válida');
   ok(dg.ultimo_webhook_procesado && dg.ultimo_webhook_procesado.resultado === 'orden_inexistente', 'el ID ficticio se consulta a Mercado Pago y NO se trata como pago (orden inexistente)');
@@ -389,6 +397,158 @@ if (ESC === 'ical') {
   F = fechas(3); r = await reservar(F);
   a = await admin(`/api/admin/reservas/${(await det(r.numero)).id}/cancelar`, { motivo: 'prueba' });
   ok(a.status === 200 && (await det(r.numero)).noches_retenidas === 0 && (await cotizar(F, true)).disponible === true, 'cancelada: noches liberadas y orden de Mercado Pago cancelada');
+}
+
+if (ESC === 'ical') {
+  // Las transferencias usan el MISMO generador de fechas que el resto de la batería (un solo cursor: nunca se superponen).
+  await icalCtl({});
+  // ===== Transferencias a Naranja X: 60 min con comprobante obligatorio, 12 h protegidas, sin liberación automática después =====
+  const png = (n = 3000) => { const b = Buffer.alloc(n); crypto.randomFillSync(b); Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]).copy(b); return b; };
+  const jpg = (n = 3000) => { const b = Buffer.alloc(n); crypto.randomFillSync(b); Buffer.from([0xFF, 0xD8, 0xFF, 0xE0]).copy(b); return b; };
+  const subir = (acceso, buf, tipo = 'image/png') => fetch(BASE + '/api/mi-reserva/comprobante', { method: 'POST', headers: { 'x-acceso': acceso, 'content-type': tipo, 'x-clave-pruebas': CLAVE }, body: buf }).then(async r => ({ status: r.status, ...(await j(r)) }));
+  const verificar = (id, body) => admin(`/api/admin/reservas/${id}/verificar-transferencia`, body);
+  let r, d, v, a, t0, F;
+
+  console.log('\nT1) Titular: mayor de edad y DNI solo del titular');
+  r = await reservar(fechas(3), { extra: { dni: '' } }); ok(r.status === 400 && r.error === 'dni_invalido', 'sin DNI del titular: 400');
+  r = await reservar(fechas(3), { extra: { dni: '11111111' } }); ok(r.status === 400 && r.error === 'dni_invalido', 'DNI inválido (11111111): 400');
+  r = await reservar(fechas(3), { extra: { mayor_edad: false } }); ok(r.status === 400 && r.error === 'mayor_edad', 'sin declarar 18 años o más: 400');
+  r = await reservar(fechas(3), { extra: { dni: '30.123.456' } }); ok(r.status === 201 && (await det(r.numero)).tiene_dni === 1, 'DNI con puntos: se normaliza y se guarda (solo del titular)');
+
+  console.log('\nT2) Solicitud nueva por transferencia: plazo de 60 minutos');
+  t0 = (await telegram()).length; F = fechas(3);
+  r = await reservar(F, { medio: 'transferencia', extra: { dni: '27333444', telefono: '2664 909090' } });
+  const min = (Date.parse(r.vence_en) - Date.now()) / 60e3;
+  ok(r.status === 201 && min > 59 && min <= 60, `retención de ${min.toFixed(1)} min (60)`);
+  ok(r.etapa === 'transferencia_pendiente' && /todavía no es una reserva/.test(r.estado_texto) && !r.confirmacion, 'etapa «solicitud pendiente de transferencia», nunca presentada como confirmada');
+  ok(r.transferencia && r.transferencia.entidad === 'Naranja X' && r.transferencia.alias === 'gonzalobiassi1' && r.transferencia.titular === 'Gonzalo Amir Biassi' && r.transferencia.monto === r.sena && r.transferencia.total === r.total, 'muestra Naranja X, alias, titular, total y monto exacto de la seña (50 %)');
+  ok(r.sena === Math.round(r.total / 2) && r.subir_comprobante === 'obligatorio' && !r.contacto_anfitrion, 'seña 50 %, comprobante obligatorio y SIN WhatsApp todavía');
+  d = await det(r.numero); ok(d.costo_procesamiento === 0 && d.noches_retenidas === 3, 'transferencia: costo de procesamiento interno 0 y noches protegidas');
+  const tgs = await nuevosTg(t0); ok(tgs.some(t => /Nueva solicitud por TRANSFERENCIA/.test(t)) && !tgs.some(t => /27333444/.test(t)), 'aviso por Telegram sin DNI');
+  let r2 = await reservar(fechas(3), { medio: 'transferencia', extra: { dni: '27333444' } }); ok(r2.status === 409 && r2.error === 'solicitud_en_curso', 'mismo titular con otra transferencia en curso: rechazada (anti-retención abusiva)');
+  r2 = await reservar(F, { medio: 'transferencia' }); ok(r2.status === 409, 'mismas fechas para otra persona: no disponibles (sin reservas simultáneas)');
+
+  console.log('\nT3) Archivos inválidos');
+  a = await subir(r.acceso, Buffer.from('hola, esto no es una imagen'.repeat(200)), 'image/png'); ok(a.status === 415 && a.error === 'archivo_invalido', 'texto disfrazado de PNG: rechazado por contenido');
+  a = await subir(r.acceso, png(), 'application/pdf'); ok(a.status === 415, 'PDF u otro tipo: rechazado');
+  a = await subir(r.acceso, jpg(), 'image/png'); ok(a.status === 415, 'JPG declarado como PNG: rechazado');
+  a = await subir(r.acceso, png(1600000)); ok(a.status === 413, 'más de 1,5 MB: rechazado');
+  a = await subir('x'.repeat(43), png()); ok(a.status === 404, 'enlace privado inválido: 404');
+  ok((await det(r.numero)).estado === 'bloqueo', 'los archivos inválidos no cambian el estado');
+
+  console.log('\nT4) Comprobante recibido: pendiente de verificación, 12 h protegidas, WhatsApp habilitado');
+  t0 = (await telegram()).length;
+  a = await subir(r.acceso, png());
+  ok(a.status === 200 && a.comprobante_ok && a.estado === 'pago_en_proceso' && a.etapa === 'comprobante_recibido', 'comprobante aceptado → «Pendiente de verificación»');
+  ok(a.comprobante_recibido && a.comprobante_recibido.mensaje === 'Recibimos correctamente tu comprobante. Estamos verificando la transferencia. Tus fechas permanecen protegidas mientras revisamos el pago. Tu reserva todavía no está confirmada.', 'mensaje exacto al huésped');
+  ok(a.comprobante_recibido.recibido_en && !a.vence_en && !a.confirmacion && a.en_revision, 'registra fecha y hora; sin vencimiento visible; no confirmada');
+  ok(a.contacto_anfitrion && a.contacto_anfitrion.whatsapp === '5492664546558' && a.contacto_anfitrion.texto.includes(r.numero) && a.contacto_anfitrion.texto.includes('Huéspedes: 3') && !/27333444/.test(a.contacto_anfitrion.texto) && !/\$/.test(a.contacto_anfitrion.texto), 'WhatsApp habilitado con mensaje (titular, número, fechas, huéspedes, estado) sin DNI ni importes');
+  ok((await nuevosTg(t0)).some(t => /COMPROBANTE DE TRANSFERENCIA RECIBIDO/.test(t) && t.includes(r.numero) && !/27333444/.test(t)), 'aviso inmediato por Telegram (sin DNI)');
+  d = await det(r.numero); ok(d.comprobante_en && d.revision_limite && d.noches_retenidas === 3, 'fechas protegidas con límite de revisión registrado');
+  a = await subir(r.acceso, png()); ok(a.status === 200 && a.comprobante_recibido.archivos === 2, 'se admite un comprobante adicional');
+  const id1 = d.id;
+  a = await admin('/api/admin/resumen'); const fila1 = a.transferencias.find(x => x.id === id1);
+  ok(fila1 && fila1.sena === r.sena && fila1.revision_limite && fila1.comprobantes === 2, 'panel: monto esperado, estado, fecha límite y comprobantes');
+  let img = await fetch(`${PANEL}/api/admin/reservas/${id1}/comprobantes/1`, { headers: { 'cf-access-jwt-assertion': TOKEN } });
+  const cid = (await admin(`/api/admin/reservas/${id1}`)).comprobantes[0].id;
+  img = await fetch(`${PANEL}/api/admin/reservas/${id1}/comprobantes/${cid}`, { headers: { 'cf-access-jwt-assertion': TOKEN } });
+  const bytes = Buffer.from(await img.arrayBuffer());
+  ok(img.status === 200 && img.headers.get('content-type') === 'image/png' && bytes[0] === 0x89 && /no-store/.test(img.headers.get('cache-control')) && img.headers.get('x-content-type-options') === 'nosniff', 'el panel muestra la imagen (privada, sin caché)');
+  ok((await fetch(`${PANEL}/api/admin/reservas/${id1}/comprobantes/${cid}`)).status >= 401 && (await fetch(`${BASE}/api/admin/reservas/${id1}/comprobantes/${cid}`)).status === 404, 'sin Access no se ve; el servidor público no lo expone');
+
+  console.log('\nT5) Pasadas las 12 h: sigue protegida, alerta administrativa, solo el administrador resuelve');
+  await esperar(8000); t0 = (await telegram()).length; await cron();
+  d = await det(r.numero); v = await mi(r.acceso);
+  ok(d.estado === 'pago_en_proceso' && d.noches_retenidas === 3 && d.excepcion === 'revision_demorada' && d.alerta_revision_en, 'NO se liberan las fechas: alerta y marca de revisión');
+  ok((await nuevosTg(t0)).some(t => /PASARON 12 H/.test(t) && t.includes(r.numero)), 'alerta por Telegram');
+  ok(v.etapa === 'comprobante_recibido' && v.en_revision, 'el huésped sigue viendo «en revisión»');
+  t0 = (await telegram()).length; await cron(); ok(!(await nuevosTg(t0)).some(t => /12 H|SIGUE PENDIENTE/.test(t)), 'no repite la alerta enseguida (recordatorio cada 6 h)');
+
+  console.log('\nT6) Verificación manual: pago parcial, confirmación, confirmación repetida');
+  a = await verificar(id1, {}); ok(a.status === 400, 'sin importe: no confirma');
+  a = await verificar(id1, { monto: r.sena - 1000 }); d = await det(r.numero);
+  ok(a.resultado === 'pago_parcial' && d.estado === 'pago_en_proceso' && d.noches_retenidas === 3 && d.excepcion === 'pago_parcial', 'pago parcial: NO se confirma, revisión manual, fechas protegidas');
+  a = await verificar(id1, { monto: r.sena + 5000 }); ok(a.resultado === 'importe_mayor' && (await det(r.numero)).estado === 'pago_en_proceso', 'importe mayor: revisión manual (no confirma sin aceptar la diferencia)');
+  t0 = (await telegram()).length;
+  a = await verificar(id1, { monto: r.sena, nota: 'visto en Naranja X' }); d = await det(r.numero);
+  ok(a.resultado === 'confirmada' && d.estado === 'confirmada' && d.confirmada_por === 'duenos@example.com' && d.monto_recibido === r.sena && d.pagado === r.sena && d.saldo === r.total - r.sena, 'confirmada: registra quién, cuándo e importe; saldo = total − seña');
+  ok(d.pagos.length === 1 && d.eventos.includes('transferencia_acreditada') && d.noches_retenidas === 3, 'pago registrado una vez; fechas siguen bloqueadas');
+  ok((await nuevosTg(t0)).some(t => /NUEVA RESERVA CONFIRMADA/.test(t) && /Escribile al huésped por WhatsApp/.test(t)), 'Telegram de confirmación (y recordatorio de escribirle por WhatsApp)');
+  v = await mi(r.acceso);
+  ok(v.estado === 'confirmada' && v.confirmacion.total === r.total && v.confirmacion.sena_acreditada === r.sena && v.confirmacion.saldo_al_ingresar === r.total - r.sena && v.confirmacion.formas_pago_saldo.join(' ').includes('Naranja X') && /check-in/.test(v.confirmacion.saldo_cuando), 'comprobante definitivo: total, seña, saldo, ingreso y formas de pago del saldo');
+  a = await verificar(id1, { monto: r.sena }); ok(a.resultado === 'ya_confirmada' && (await det(r.numero)).pagos.length === 1, 'confirmación repetida: no duplica nada');
+
+  console.log('\nT7) Confirmaciones simultáneas');
+  r = await reservar(fechas(3), { medio: 'transferencia' }); await subir(r.acceso, png()); d = await det(r.numero);
+  const dobles = await Promise.all([verificar(d.id, { monto: r.sena }), verificar(d.id, { monto: r.sena })]);
+  d = await det(r.numero);
+  ok(dobles.filter(x => x.resultado === 'confirmada').length === 1 && d.pagos.length === 1 && d.estado === 'confirmada', 'dos clics a la vez: una sola confirmación y un solo pago');
+
+  console.log('\nT8) Sin comprobante en 60 min: vence y libera; comprobante tardío y pago tardío');
+  F = fechas(3); r = await reservar(F, { medio: 'transferencia', venceSeg: 5 });
+  await esperar(6500); await cron(); d = await det(r.numero);
+  ok(d.estado === 'vencida' && d.noches_retenidas === 0, 'vencida sin comprobante: fechas liberadas');
+  v = await mi(r.acceso); ok(v.subir_comprobante === 'tardio' && !v.contacto_anfitrion, 'el huésped puede enviar el comprobante igual (revisión manual)');
+  t0 = (await telegram()).length; a = await subir(r.acceso, png());
+  ok(a.status === 200 && a.etapa === 'comprobante_tardio' && a.estado === 'vencida' && a.contacto_anfitrion, 'comprobante tardío: «fuera de plazo · en revisión», sin retener fechas; WhatsApp habilitado');
+  ok((await nuevosTg(t0)).some(t => /FUERA DE PLAZO/.test(t)), 'alerta de pago tardío por Telegram');
+  a = await admin('/api/admin/resumen'); ok(a.transferencias.some(x => x.numero === r.numero && x.estado === 'vencida'), 'aparece en el panel como pago tardío');
+  a = await verificar((await det(r.numero)).id, { monto: r.sena }); d = await det(r.numero);
+  ok(a.resultado === 'confirmada' && d.estado === 'confirmada' && d.noches_retenidas === 3, 'pago tardío con fechas libres: se vuelven a retener y se confirma');
+  F = fechas(3); r = await reservar(F, { medio: 'transferencia', venceSeg: 5 }); await esperar(6500); await cron();
+  const otra = await reservar(F, { medio: 'transferencia' }); ok(otra.status === 201, 'otra persona toma las fechas liberadas');
+  await subir(r.acceso, png()); a = await verificar((await det(r.numero)).id, { monto: r.sena }); d = await det(r.numero);
+  ok(a.resultado === 'sin_fechas' && d.estado === 'vencida' && d.excepcion === 'pago_tardio_sin_fechas' && d.devoluciones.length === 1, 'pago tardío con fechas tomadas: NO confirma, queda la devolución pendiente');
+
+  console.log('\nT9) Conflicto con Booking o Airbnb durante la retención');
+  F = fechas(3); r = await reservar(F, { medio: 'transferencia' }); await subir(r.acceso, png());
+  await icalCtl({ booking: [{ desde: F[0], hasta: F[1], summary: 'Reserved' }] }); t0 = (await telegram()).length;
+  await cron(); d = await det(r.numero);
+  ok(d.excepcion === 'conflicto_otra_plataforma' && d.estado === 'pago_en_proceso' && (await nuevosTg(t0)).some(t => /pendiente/.test(t) && /reserva en booking/.test(t)), 'la tarea automática detecta la reserva externa y alerta');
+  a = await verificar(d.id, { monto: r.sena }); d = await det(r.numero);
+  ok(a.resultado === 'conflicto' && d.estado === 'pago_en_proceso', 'con conflicto, la confirmación NO avanza');
+  await icalCtl({ fallar: ['booking'] });
+  a = await verificar(d.id, { monto: r.sena }); ok(a.resultado === 'disponibilidad_no_verificada' && (await det(r.numero)).estado === 'pago_en_proceso', 'Booking sin respuesta: no confirma sin la revisión manual');
+  await icalCtl({});
+  a = await admin(`/api/admin/reservas/${d.id}/rechazar-transferencia`, { motivo: 'conflicto_disponibilidad' }); d = await det(r.numero);
+  ok(a.resultado === 'rechazada' && d.estado === 'cancelada' && d.noches_retenidas === 0 && d.devoluciones.length === 1, 'rechazo: libera fechas y deja la devolución pendiente (importe ya verificado)');
+  v = await mi(r.acceso); ok(/No pudimos verificar tu transferencia/.test(v.estado_texto), 'el huésped ve el resultado');
+
+  console.log('\nT10) Pago no acreditado y «dejar pendiente de revisión»');
+  // Registro de diagnóstico (sin datos personales: solo códigos, estados y mensajes del servidor).
+  const reg = (paso, x) => console.log('  [T10] ' + paso + ' ' + JSON.stringify({ status: x.status, error: x.error, mensaje: x.mensaje, resultado: x.resultado, estado: x.estado, etapa: x.etapa, vence_en: x.vence_en, noches: x.noches_retenidas, excepcion: x.excepcion }));
+  const F10 = fechas(3);
+  r = await reservar(F10, { medio: 'transferencia' }); reg('crear', r);
+  ok(r.status === 201 && r.estado === 'bloqueo', 'T10 preparación: solicitud por transferencia creada');
+  if (r.status !== 201) console.log('  NO EJECUTADAS: las 3 comprobaciones de T10 dependen de la solicitud, que no se creó');
+  else {
+    d = await det(r.numero); reg('estado inicial', d);
+    a = await admin(`/api/admin/reservas/${d.id}/mantener-transferencia`, { nota: 'me avisó que transfirió' }); reg('mantener', a); d = await det(r.numero); reg('después de mantener', d);
+    ok(a.resultado === 'en_revision' && d.estado === 'pago_en_proceso' && !d.vence_en && d.noches_retenidas === 3, 'intervención administrativa: protege las fechas sin vencimiento');
+    a = await admin(`/api/admin/reservas/${d.id}/rechazar-transferencia`, {}); reg('rechazar sin motivo', a); ok(a.status === 400, 'rechazo sin motivo: 400');
+    a = await admin(`/api/admin/reservas/${d.id}/rechazar-transferencia`, { motivo: 'no_acreditada' }); reg('rechazar no acreditada', a); d = await det(r.numero); reg('después de rechazar', d);
+    ok(d.estado === 'cancelada' && d.noches_retenidas === 0 && d.devoluciones.length === 0, 'no acreditada: rechazada, fechas liberadas, nada para devolver');
+  }
+
+  console.log('\nT11) Mercado Pago: WhatsApp recién con el pago aprobado; costo interno');
+  r = await reservar(fechas(3)); v = await mi(r.acceso); ok(!v.contacto_anfitrion && !v.subir_comprobante, 'antes del pago: sin WhatsApp (solo «Necesito ayuda»)');
+  d = await pagar(r.numero, PENDIENTE); v = await mi(r.acceso); ok(d.estado !== 'confirmada' && !v.contacto_anfitrion, 'pago pendiente: no confirma ni habilita WhatsApp');
+  d = await pagar(r.numero, APROBADO); v = await mi(r.acceso); ok(d.estado === 'confirmada' && v.contacto_anfitrion && v.contacto_anfitrion.texto.includes(r.numero), 'pago aprobado: confirmada y WhatsApp con mensaje');
+
+  console.log('\nT12) Cambios después de confirmar (con intervención del administrador)');
+  F = fechas(3); r = await reservar(F, { medio: 'transferencia' }); await subir(r.acceso, png()); d = await det(r.numero);
+  a = await verificar(d.id, { monto: r.sena });
+  a = await admin(`/api/admin/reservas/${d.id}/modificar`, { adultos: 12, menores: 0 }); ok(a.status === 400, 'más de 11 personas: no se permite');
+  a = await admin(`/api/admin/reservas/${d.id}/modificar`, { adultos: 5, menores: 1 });
+  ok(a.resultado === 'simulacion' && a.disponible && a.nuevo.huespedes === 6 && (await det(r.numero)).huespedes === 3, 'simulación: calcula el nuevo precio sin cambiar nada');
+  a = await admin(`/api/admin/reservas/${d.id}/modificar`, { adultos: 5, menores: 1, aplicar: true }); ok(a.status === 400 && a.error === 'sin_acuerdo', 'sin la aceptación del huésped: no se aplica');
+  a = await admin(`/api/admin/reservas/${d.id}/modificar`, { adultos: 5, menores: 1, aplicar: true, acepto_huesped: true }); const d2 = await det(r.numero);
+  ok(a.resultado === 'modificada' && d2.huespedes === 6 && d2.total === r.total + a.diferencia && d2.saldo === d2.total - r.sena && d2.pagado === r.sena && d2.eventos.includes('reserva_modificada'), 'huéspedes agregados: la diferencia va al saldo; seña e historial se conservan');
+  const ocup = fechas(3); const bloq = await reservar(ocup, { medio: 'transferencia' });
+  a = await admin(`/api/admin/reservas/${d.id}/modificar`, { ingreso: ocup[0], salida: ocup[1] }); ok(a.disponible === false, 'cambio a fechas ocupadas: no disponible');
+  a = await admin(`/api/admin/reservas/${d.id}/saldo`, { medio: 'efectivo', monto: d2.saldo }); ok(a.resultado === 'saldo_cobrado' && (await det(r.numero)).saldo_cobrado_en, 'saldo cobrado al ingresar (efectivo) registrado');
+  a = await admin(`/api/admin/reservas/${d.id}/saldo`, { medio: 'efectivo', monto: 1 }); ok(a.status === 409, 'no se registra dos veces');
+  a = await admin(`/api/admin/reservas/${d.id}/cargo-extra`, { motivo: 'danos', monto: 10000, nota: 'corto' }); ok(a.status === 400, 'cargo extraordinario sin respaldo: no se registra');
 }
 
 if (ESC === 'smoobu') {
@@ -409,7 +569,7 @@ if (ESC === 'smoobu') {
   d = await pagar(r.numero, APROBADO);
   ok(d.estado === 'confirmada' && d.confirmada_por === 'automatica' && d.cm_estado === 'confirmada', 'seña acreditada y verificada → CONFIRMADA AUTOMÁTICAMENTE');
   b = await smDe(r.numero); ok(b[0]['prepayment-paid'] === 'Yes' && /CONFIRMADA/.test(b[0].notice), 'el gestor pasó la reserva a confirmada (seña pagada)');
-  v = await mi(r.acceso); ok(v.estado === 'confirmada' && v.confirmacion && v.confirmacion.direccion && v.pagado === v.sena, 'el huésped ve la confirmación con dirección, horarios y saldo (comprobante)');
+  v = await mi(r.acceso); ok(v.estado === 'confirmada' && v.confirmacion && v.confirmacion.zona && v.confirmacion.mapa && v.pagado === v.sena, 'el huésped ve la confirmación con zona, mapa, horarios y saldo (comprobante)');
   ok((await nuevosTg(tg0)).some(t => /CONFIRMADA automáticamente/.test(t) && /No hace falta hacer nada/.test(t)), 'Telegram informativo: "no hace falta hacer nada"');
 
   console.log('\n2) Pago rechazado y reintento');
@@ -498,13 +658,13 @@ if (ESC === 'smoobu') {
   await sm({ caido: false }); await cron();
   ok((await det(r.numero)).cm_estado === 'liberada' && (await smDe(r.numero))[0].type === 'cancellation', 'cuando el gestor vuelve, se libera');
 
-  console.log('\n12) Transferencia: 48 h, verificación de los dueños y confirmación sola');
+  console.log('\n12) Transferencia: 60 min, verificación de los dueños y confirmación');
   t0 = (await telegram()).length;
   r = await reservar(fechas(3), { medio: 'transferencia' });
   const horas = (Date.parse(r.vence_en) - Date.now()) / 36e5;
-  ok(r.status === 201 && horas > 47.9 && horas <= 48 && r.transferencia && r.transferencia.alias && !r.pago, `retención de ${horas.toFixed(2)} h con los datos de la transferencia, sin link de Mercado Pago`);
-  ok((await nuevosTg(t0)).some(t => /TRANSFERENCIA pendiente/.test(t)), 'aviso por Telegram para verificar la acreditación');
-  a = await admin(`/api/admin/reservas/${(await det(r.numero)).id}/acreditar-transferencia`, {});
+  ok(r.status === 201 && horas > 0.98 && horas <= 1 && r.transferencia && r.transferencia.alias && !r.pago, `retención de ${(horas * 60).toFixed(1)} min con los datos de la transferencia, sin link de Mercado Pago`);
+  ok((await nuevosTg(t0)).some(t => /TRANSFERENCIA/.test(t)), 'aviso por Telegram de la nueva solicitud');
+  a = await admin(`/api/admin/reservas/${(await det(r.numero)).id}/acreditar-transferencia`, { monto: r.sena });
   ok(a.resultado === 'confirmada' && (await smDe(r.numero))[0]['prepayment-paid'] === 'Yes', 'un clic en "seña acreditada" → confirmación automática');
 
   console.log('\n13) Avisos del gestor (webhook)');

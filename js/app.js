@@ -347,18 +347,20 @@
   const TEXTOS_TERMINOS = {
     instantanea: [
       'La <strong>seña es el 50 %</strong> del total. El <strong>50 % restante se paga al ingresar</strong>.',
-      'La seña se paga con <strong>Mercado Pago</strong> (débito, crédito o dinero en cuenta). Tus fechas quedan retenidas <strong>30 minutos</strong> mientras pagás.',
-      'La reserva queda <strong>confirmada cuando la seña está acreditada</strong> y se verifica la disponibilidad. Lo ves en tu enlace privado, junto con el comprobante.',
+      'La seña se paga con <strong>tarjeta mediante Mercado Pago</strong> (tus fechas quedan retenidas 30 minutos) o por <strong>transferencia a Naranja X</strong> (tenés <strong>60 minutos</strong> para transferir y subir la imagen del comprobante). El precio es el mismo con los dos medios.',
+      'Con tarjeta, la reserva se confirma cuando Mercado Pago aprueba el pago y se verifica la disponibilidad. Con transferencia, se confirma <strong>cuando verificamos que el dinero ingresó</strong>: enviar el comprobante todavía no confirma la reserva. Lo ves en tu enlace privado.',
+      'El 50 % restante se paga <strong>al ingresar</strong>, en efectivo o por transferencia a Naranja X. No se cobra depósito de garantía.',
+      'La persona titular debe ser <strong>mayor de 18 años</strong>, presentar su DNI al ingresar y es responsable del grupo y de sus visitas durante la estadía. Se respetan las <a href="#normas">normas de la casa</a>.',
       'Los intereses o costos de financiación del medio de pago que elijas quedan a tu cargo.',
       'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
-      'Ingreso de 15:00 a 18:00 · Salida hasta las 11:00.'
+      'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 11:00.'
     ],
     solicitud: [
       'Enviar la solicitud <strong>no reserva las fechas ni tiene costo</strong>. Revisamos la disponibilidad y te respondemos.',
       'Si aprobamos tu solicitud, te guardamos las fechas <strong>48 horas</strong> para que pagues la <strong>seña del 50 %</strong>. Si no se acredita en ese plazo, las fechas se liberan.',
       'La reserva queda <strong>confirmada cuando la seña está acreditada</strong> y te lo confirmamos. El <strong>50 % restante se paga al ingresar</strong>.',
       'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
-      'Ingreso de 15:00 a 18:00 · Salida hasta las 11:00.'
+      'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 11:00.'
     ]
   };
   let terminosOriginales = null;
@@ -366,8 +368,8 @@
     const f = $('#form'), modo = modoWeb(), ul = $('.terms ul', f);
     if (terminosOriginales === null) terminosOriginales = ul.innerHTML;
     // Horarios tomados de la configuración real (casa.json), no escritos a mano.
-    const hor = CASA && CASA.horarios ? `Ingreso de ${CASA.horarios.ingreso} · Salida ${CASA.horarios.salida}.` : 'Ingreso de 15:00 a 18:00 · Salida hasta las 11:00.';
-    ul.innerHTML = TEXTOS_TERMINOS[modo] ? TEXTOS_TERMINOS[modo].map(t => `<li>${/^Ingreso de/.test(t) ? hor : t}</li>`).join('') : terminosOriginales;
+    
+    ul.innerHTML = TEXTOS_TERMINOS[modo] ? TEXTOS_TERMINOS[modo].map(t => `<li>${t}</li>`).join('') : terminosOriginales;
     if (modo === 'instantanea') { marcarPaso(2); restaurarBorrador(); }
     // Resumen fijo de la estadía, con la opción de volver a cambiar fechas o huéspedes sin perder los datos cargados.
     let res = $('#form-res');
@@ -380,7 +382,7 @@
     // Correo obligatorio y elección del medio de pago solo en la reserva instantánea.
     const email = f.email, lab = email.closest('label');
     email.required = modo === 'instantanea';
-    lab.firstChild.textContent = modo === 'instantanea' ? 'Correo electrónico (te enviamos el comprobante) ' : 'Correo electrónico ';
+    lab.firstChild.textContent = 'Correo electrónico ';
     const small = $('small', lab); if (small) small.hidden = modo === 'instantanea';
     // Recorrido autónomo: la seña se paga con Mercado Pago. La transferencia (que requiere verificar a mano) queda
     // disponible en el sistema, pero solo se ofrece si se habilita en casa.json (transferencia_en_linea: true).
@@ -389,12 +391,20 @@
     if (modo === 'instantanea' && !medios && conTransferencia) {
       medios = document.createElement('fieldset'); medios.id = 'medios'; medios.className = 'medios';
       medios.innerHTML = `<legend>¿Cómo querés pagar la seña?</legend>
-        <label class="medio"><input type="radio" name="medio" value="mercadopago" checked><span><b>Mercado Pago</b><small>Débito, crédito o dinero en cuenta · se acredita al instante</small></span></label>
-        <label class="medio"><input type="radio" name="medio" value="transferencia"><span><b>Transferencia bancaria</b><small>Retenemos tus fechas 48 h y confirmamos cuando verificamos la acreditación</small></span></label>`;
+        <label class="medio"><input type="radio" name="medio" value="mercadopago" checked><span><b>Tarjeta de crédito o débito (Mercado Pago)</b><small>Se confirma al aprobarse el pago</small></span></label>
+        <label class="medio"><input type="radio" name="medio" value="transferencia"><span><b>Transferencia a Naranja X</b><small>Mismo precio. Tenés 60 minutos para transferir y subir la imagen del comprobante; confirmamos cuando verificamos que el dinero ingresó</small></span></label>`;
       f.insertBefore(medios, $('.terms', f));
       medios.addEventListener('change', actualizarFormulario);
     }
     if (medios) medios.hidden = modo !== 'instantanea' || !conTransferencia;
+    let tit = $('#titular');
+    if (modo === 'instantanea' && !tit) {
+      tit = document.createElement('div'); tit.id = 'titular'; tit.className = 'form__grid';
+      tit.innerHTML = `<label>DNI de la persona titular <small>(solo del titular, sin puntos)</small><input name="dni" inputmode="numeric" autocomplete="off" maxlength="10" required></label>
+        <label class="check form__full"><input type="checkbox" name="mayor_edad"> Soy la persona titular de la reserva, tengo 18 años o más y me hago responsable del grupo y de mis visitas durante la estadía.</label>`;
+      $('.form__grid', f).after(tit);
+    }
+    if (tit) tit.hidden = modo !== 'instantanea';
     actualizarFormulario();
   }
 
@@ -687,8 +697,12 @@
     if (!f.acepto.checked) return err.textContent = 'Para continuar tenés que aceptar las condiciones de la reserva.';
     if (modoWeb() === 'instantanea') {
       f.email.setAttribute('aria-invalid', !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email));
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err.textContent = 'Completá un correo válido: ahí te enviamos el comprobante.';
-      return reservarAhora(f, { nombre, telefono: tel, email, observaciones: obs });
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err.textContent = 'Completá un correo electrónico válido.';
+      const dni = String(f.dni.value).replace(/[.\s-]/g, '');
+      f.dni.setAttribute('aria-invalid', !/^\d{7,8}$/.test(dni));
+      if (!/^\d{7,8}$/.test(dni)) return err.textContent = 'Completá el DNI de la persona titular (7 u 8 números, sin puntos).';
+      if (!f.mayor_edad.checked) return err.textContent = 'La persona titular debe tener 18 años o más.';
+      return reservarAhora(f, { nombre, telefono: tel, email, observaciones: obs, dni, mayor_edad: true });
     }
     if (enLinea() && tsWidget !== null && !tsToken) return err.textContent = 'Completá la verificación de seguridad (el recuadro de arriba).';
     err.textContent = '';

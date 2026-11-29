@@ -36,8 +36,8 @@ console.log('3) Cotización calculada en el servidor');
 r = await (await post('/api/cotizar', { ingreso: A, salida: B, adultos: 8, menores: 1, precio: 1, total: 1 })).json();
 ok(r.total === 729000 && r.sena === 364500 && r.saldo === 364500, `9 huéspedes x 3 noches = $${r.total}, seña $${r.sena}; montos enviados por el navegador ignorados`);
 ok(r.disponibilidad_garantizada === false && r.pago_online === false, 'disponibilidad no garantizada y sin pago online');
-r = await (await post('/api/cotizar', { ingreso: '2027-08-10', salida: '2027-08-13', adultos: 2 })).json();
-ok(r.disponible === false, 'agosto 2027 (cerrado en Booking) figura no disponible');
+r = await (await post('/api/cotizar', { ingreso: '2028-05-20', salida: '2028-05-23', adultos: 2 })).json(); // cierre de Booking de la copia fija del simulador
+ok(r.disponible === false, 'fechas cerradas en Booking (copia fija) figuran no disponibles');
 
 console.log('4) Validaciones');
 const v = async (body, codigo, txt) => { const x = await post('/api/cotizar', body); const j = await x.json(); ok(x.status === 400 && j.error === codigo, txt); };

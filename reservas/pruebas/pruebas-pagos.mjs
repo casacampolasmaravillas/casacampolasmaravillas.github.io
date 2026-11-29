@@ -27,14 +27,16 @@ const publico = async id => j(await fetch(`${BASE}/api/reservas/${id}`));
 const mpEstado = (order_id, cambios) => fetch(MP + '/__control/estado', { method: 'POST', body: JSON.stringify({ order_id, ...cambios }) }).then(j);
 const mpConfig = c => fetch(MP + '/__control/config', { method: 'POST', body: JSON.stringify(c) }).then(j);
 const mpResumen = () => fetch(MP + '/__control/resumen').then(j);
-const cron = async () => { await fetch(BASE + '/__scheduled?cron=*/5+*+*+*+*'); await esperar(800); };
+const cron = async () => { const r = await fetch(BASE + '/__scheduled?cron=*/5+*+*+*+*'); await r.text(); };
 const firmar = (dataId, reqId, ts, secreto = SECRETO) => crypto.createHmac('sha256', secreto).update(`id:${dataId};request-id:${reqId};ts:${ts};`).digest('hex');
+// Espera la SEÑAL de fin del procesamiento en segundo plano de los avisos de Mercado Pago (no un tiempo fijo); falla si no termina en 30 s.
+const avisosListos = async () => { for (let i = 0; i < 300; i++) { const p = await fetch(BASE + '/api/pruebas/avisos-pendientes', { headers: { 'x-clave-pruebas': CLAVE } }).then(r => r.json()); if (p.n === 0) return; await esperar(100); } throw new Error('un aviso de Mercado Pago no terminó de procesarse en 30 s'); };
 const webhook = async (orderId, { firma, ts = Math.floor(Date.now() / 1000), secreto, sinFirma } = {}) => {
   const reqId = crypto.randomUUID();
   const headers = { 'content-type': 'application/json', 'x-request-id': reqId };
   if (!sinFirma) headers['x-signature'] = `ts=${ts},v1=${firma || firmar(orderId, reqId, ts, secreto)}`;
   const r = await fetch(`${BASE}/api/webhooks/mercadopago?data.id=${orderId}&type=order`, { method: 'POST', headers, body: JSON.stringify({ action: 'order.processed', type: 'order', data: { id: orderId } }) });
-  await esperar(1600); // procesamiento en segundo plano (ctx.waitUntil), incluido el intento de confirmación
+  await avisosListos(); // procesamiento en segundo plano (ctx.waitUntil), incluido el intento de confirmación
   return r.status;
 };
 const pagado = (amount, extra = {}) => ({ status: 'processed', status_detail: 'accredited', pago: { status: 'processed', status_detail: 'accredited', amount, ...extra } });

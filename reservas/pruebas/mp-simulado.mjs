@@ -2,6 +2,7 @@
 // Imita: GET /users/me, POST /v1/orders (con X-Idempotency-Key), GET /v1/orders/:id, POST /v1/orders/:id/cancel.
 // Rutas de control para las pruebas: /__control/*
 import http from 'node:http';
+import fs from 'node:fs';
 import crypto from 'node:crypto';
 // Credenciales del Smoobu simulado (solo pruebas locales; las mismas que pasa correr-todo.mjs al Worker).
 export const SM_CLAVE = 'clave-smoobu-simulada', SM_SECRETO = 'secreto-smoobu-simulado-0123456789', SM_APT = 501;
@@ -36,6 +37,11 @@ http.createServer(async (req, res) => {
   if (url.pathname === '/__control/resumen') return responder(res, 200, { creadas, ordenes: [...ordenes.values()].map(o => ({ id: o.id, status: o.status, total_amount: o.total_amount, external_reference: o.external_reference, expiration_time: o.expiration_time, not_allowed_types: o.config?.payment_method?.not_allowed_types, success_url: o.config?.online?.success_url })) });
 
   // --- Turnstile simulado: token "ok" = humano; cualquier otro = rechazado ---
+  // Sitio web local para las pruebas (sin Internet): casa.json de este repositorio y una copia FIJA de Booking/Airbnb
+  // (un cierre de Booking del 20 al 23/05/2028 y uno de Airbnb en 2029, fuera de las fechas que usan las pruebas). Así ninguna prueba depende de la red ni de datos reales que cambian.
+  if (url.pathname === '/sitio/data/casa.json') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(fs.readFileSync(new URL('../../data/casa.json', import.meta.url))); }
+  if (url.pathname === '/sitio/data/ocupadas-sync.json') return responder(res, 200, { actualizado: new Date().toISOString(), fuentes: { booking: { ok: true }, airbnb: { ok: true } },
+    ocupadas: [{ desde: '2028-05-20', hasta: '2028-05-23', fuente: 'booking' }, { desde: '2029-07-01', hasta: '2029-07-04', fuente: 'airbnb' }] });
   if (url.pathname === '/turnstile/v0/siteverify' && req.method === 'POST') {
     const token = (cuerpo.match(/name="response"\r\n\r\n([^\r]*)/) || [])[1] || new URLSearchParams(cuerpo).get('response');
     const secreto = (cuerpo.match(/name="secret"\r\n\r\n([^\r]*)/) || [])[1] || new URLSearchParams(cuerpo).get('secret');

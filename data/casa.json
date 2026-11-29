@@ -2,31 +2,23 @@
   "nombre": "Casa Campo Las Maravillas",
   "tipo": "Casa de campo completa para familias y grupos",
   "ubicacion": {
-    "zona": "Bajo Las Maravillas, a 10 minutos de Villa de Merlo (San Luis), al pie de las Sierras de los Comechingones",
-    "direccion": "Huella Serrana 900, Bajo Las Maravillas",
-    "coordenadas": {
-      "lat": -32.3041064,
-      "lng": -65.0297512
-    },
+    "zona": "Provincia de Córdoba, cerca del límite con San Luis y de Villa de Merlo, al pie de las Sierras de los Comechingones",
     "mapa": "https://maps.google.com/?cid=15777393030500797253",
     "cerca": [
       {
-        "lugar": "Villa de Merlo (centro)",
-        "distancia": "8 km · 10 min en auto"
+        "lugar": "Villa de Merlo (centro)"
       },
       {
-        "lugar": "Piedra Blanca",
-        "distancia": "5 km"
+        "lugar": "Piedra Blanca"
       },
       {
-        "lugar": "Reserva Natural Mogote Bayo",
-        "distancia": "11 km"
+        "lugar": "Reserva Natural Mogote Bayo"
       },
       {
-        "lugar": "Aeropuerto Valle del Conlara",
-        "distancia": "21 km"
+        "lugar": "Aeropuerto Valle del Conlara"
       }
-    ]
+    ],
+    "_nota": "Dirección exacta, pin y distancias pendientes de verificación por los dueños. Requisito antes de activar la reserva en línea: el huésped debe conocer la ubicación exacta antes de pagar."
   },
   "contacto": {
     "gestor": "Gonzalo Amir Biassi",
@@ -58,21 +50,20 @@
       }
     ],
     "servicios": [
-      "Pileta al aire libre (de temporada)",
+      "Pileta al aire libre de temporada, exclusiva de la casa",
       "Parque amplio con árboles",
       "Asador y mesas de exterior",
       "Cocina completamente equipada",
       "Living comedor con TV de pantalla plana",
       "WiFi gratis",
       "Estacionamiento privado gratis",
-      "Ropa de cama incluida",
-      "Toallones y toallas incluidos",
+      "Ropa de cama, frazadas y acolchados incluidos (no incluye toallas ni toallones)",
       "Balcón y terraza con vista a las sierras"
     ]
   },
   "capacidad_maxima": 11,
   "horarios": {
-    "ingreso": "15:00 a 18:00",
+    "ingreso": "desde las 15:00",
     "salida": "hasta las 11:00"
   },
   "tarifas": {
@@ -94,19 +85,28 @@
   },
   "reserva": {
     "sena_porcentaje": 50,
-    "saldo": "El 50 % restante se abona al ingresar.",
+    "saldo": "El 50 % restante se abona al ingresar, en efectivo o por transferencia a Naranja X.",
     "confirmacion": "La reserva queda confirmada cuando la seña está acreditada y verificada. En reservas por WhatsApp, además, te lo confirmamos nosotros.",
     "preferencia_sin_sena_horas": 48,
     "cancelacion": "Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (derecho de arrepentimiento: 10 días corridos desde la contratación, avisando al menos 24 horas antes del ingreso). Si no podemos cumplir la reserva o hubo un cobro indebido, se devuelve lo que corresponda.",
     "pago": {
-      "medio": "Transferencia bancaria",
+      "medio": "Transferencia a Naranja X",
+      "entidad": "Naranja X",
       "alias": "gonzalobiassi1",
       "titular": "Gonzalo Amir Biassi"
-    }
+    },
+    "deposito": "No se cobra depósito de garantía."
   },
   "normas": {
-    "mascotas": "Se admiten sin cargo extra.",
-    "fumar": "No se puede fumar dentro de la casa.",
+    "mascotas": "Se admiten sin cargo. El titular responde por los daños.",
+    "fumar": "No se puede fumar dentro de la casa; sí en espacios exteriores.",
+    "visitas": "Permitidas sin costo. Pueden usar pileta, parque y asador. El máximo de 11 es para quienes se alojan.",
+    "fiestas": "No se permiten fiestas ni reuniones masivas. Sí pequeños cumpleaños, reuniones familiares y música sin molestar.",
+    "pileta": "Exclusiva de la casa, sin horarios especiales. No hay guardavidas: menores supervisados por adultos.",
+    "toallas": "No se incluyen toallas ni toallones.",
+    "limpieza": "Devolver la casa en condiciones equivalentes. Daños o suciedad extraordinaria: cargo justificado y documentado.",
+    "camaras": "Cámaras de seguridad únicamente en exteriores.",
+    "titular": "Mayor de 18 años, con DNI; responsable del grupo y de sus visitas.",
     "cunas": "No hay cunas ni camas supletorias."
   },
   "valoraciones": [
@@ -138,5 +138,6 @@
   "_nota_sync": "Si la última sincronización exitosa tiene más horas que esto, la web muestra el aviso.",
   "_nota_ocupadas": "Cada bloque ocupa las noches desde 'desde' (ingreso) hasta el día anterior a 'hasta' (salida). El día de salida queda libre para un nuevo ingreso.",
   "ocupadas": [],
-  "tarifas_dinamicas": true
+  "tarifas_dinamicas": true,
+  "transferencia_en_linea": true
 }

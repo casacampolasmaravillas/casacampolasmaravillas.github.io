@@ -7,7 +7,7 @@
      en D1 en UNA transacción (imposible que dos personas retengan la misma noche) y, si hay gestor de canales,
      crea la reserva provisional ahí. Si el gestor no responde o hay dudas, NO se cobra: se informa y se ofrece el canal de ayuda.
        · Mercado Pago: retención RETENCION_MP_MINUTOS (30); la orden vence antes (margen ORDEN_MARGEN_MIN).
-       · Transferencia: retención RETENCION_TRANSFERENCIA_HORAS (48); un dueño verifica la acreditación en el panel.
+       · Transferencia (Naranja X): 60 min para transferir y subir el comprobante; después, verificación manual (ver transferencias.js).
   2. El huésped sigue todo en su enlace privado (reserva.html#t=…): pagar, estado, comprobante.
   3. Seña acreditada (Mercado Pago verificado o transferencia marcada) → intentarConfirmacion():
        confirma SOLO si: la confirmación automática está autorizada, el proveedor cierra los canales de verdad
@@ -25,6 +25,10 @@ import { apiBloqueos, bloquesManuales } from './bloqueos.js';
 import { apiArrepentimientos } from './arrepentimiento.js';
 import { apiTarifas } from './tarifas.js';
 import { reservasPausadas, cambiarPausa, ejecutarDevolucion, devolverSiCorresponde, leerConfig, escribirConfig } from './operacion.js';
+import {
+  validarTitular, controlarAbuso, retencionTransferenciaMs, esTransferencia, MENSAJE_COMPROBANTE, textoWhatsApp,
+  verificarTransferencia, rechazarTransferencia, mantenerTransferencia, verComprobante, modificarReserva, registrarOperacion
+} from './transferencias.js';
 
 const enc = new TextEncoder();
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -80,7 +84,8 @@ export async function iniciarReserva(req, env, ctx, cors) {
   const casa = await datosCasa(env);
   const e = validarEstadia(body, casa);
   const c = validarContacto(body);
-  if (!c.email) throw new ErrorUsuario('email_invalido', 'Completá tu correo: ahí te enviamos el comprobante.');
+  if (!c.email) throw new ErrorUsuario('email_invalido', 'Completá tu correo electrónico.');
+  const titular = validarTitular(body); // mayor de edad y DNI, solo de la persona titular
   // Restricción de último momento: los dueños necesitan tiempo para bloquear Booking y Airbnb a mano.
   const antic = Number(env.ANTICIPACION_MINIMA_HORAS || 0);
   if (antic > 0 && Date.parse(`${e.ingreso}T14:00:00-03:00`) - Date.now() < antic * 3600e3) {
@@ -88,6 +93,10 @@ export async function iniciarReserva(req, env, ctx, cors) {
   }
   const precio = calcularPrecio(casa, e);
   const origen = esPrueba ? 'prueba' : 'web';
+  if (medio === 'transferencia') await controlarAbuso(env, origen, titular.dni, c.telefono);
+  // Contabilidad interna: el precio público es el MISMO para los dos medios; solo Mercado Pago tiene costo de procesamiento.
+  const cm = casa._tarifas && casa._tarifas.comision;
+  const costo = medio === 'mercadopago' && cm ? Math.round(precio.sena * (cm.pct / 100) * (1 + cm.iva / 100)) : 0;
 
   // a) Base propia + copia de Booking/Airbnb publicada.
   const disp = await revisarDisponibilidad(env, casa, e, { incluirPruebas: esPrueba });
@@ -113,7 +122,7 @@ export async function iniciarReserva(req, env, ctx, cors) {
   const id = crypto.randomUUID(), t = ahora();
   const segPrueba = esPrueba ? Number.parseInt(body.vence_en_segundos, 10) : NaN;
   const ms = Number.isInteger(segPrueba) && segPrueba >= 5 && segPrueba <= 600 ? segPrueba * 1000
-    : medio === 'mercadopago' ? Number(env.RETENCION_MP_MINUTOS || 30) * 60e3 : Number(env.RETENCION_TRANSFERENCIA_HORAS || 48) * 3600e3;
+    : medio === 'mercadopago' ? Number(env.RETENCION_MP_MINUTOS || 30) * 60e3 : retencionTransferenciaMs(env);
   const vence = new Date(Date.now() + ms).toISOString();
   const acceso = await tokenAcceso(env, id);
   let numero = null;
@@ -122,10 +131,10 @@ export async function iniciarReserva(req, env, ctx, cors) {
     try {
       await env.DB.batch([
         env.DB.prepare(`INSERT INTO reservas (id, creada, actualizada, estado, ingreso, salida, noches, adultos, menores, huespedes, precio_noche, total, sena, saldo,
-          moneda, nombre, telefono, email, observaciones, vence_en, origen, numero, acceso_hash, modo, medio_pago, cm_proveedor, cm_estado)
-          VALUES (?, ?, ?, 'bloqueo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'instantanea', ?, ?, 'pendiente')`)
+          moneda, nombre, telefono, email, observaciones, vence_en, origen, numero, acceso_hash, modo, medio_pago, cm_proveedor, cm_estado, dni, mayor_edad, costo_procesamiento)
+          VALUES (?, ?, ?, 'bloqueo', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'instantanea', ?, ?, 'pendiente', ?, ?, ?)`)
           .bind(id, t, t, e.ingreso, e.salida, e.noches, e.adultos, e.menores, e.huespedes, precio.precio_noche, precio.total, precio.sena, precio.saldo,
-            precio.moneda, c.nombre, c.telefono, c.email, c.observaciones, vence, origen, n, await sha256(acceso), medio, prov.nombre),
+            precio.moneda, c.nombre, c.telefono, c.email, c.observaciones, vence, origen, n, await sha256(acceso), medio, prov.nombre, titular.dni, titular.mayor_edad, costo),
         ...listaNoches(e.ingreso, e.salida).map(f => env.DB.prepare('INSERT INTO noches (fecha, reserva_id) VALUES (?, ?)').bind(claveNoche(f, origen), id)),
         env.DB.prepare('INSERT INTO idempotencia (clave, reserva_id, creada) VALUES (?, ?, ?)').bind(clave, id, t),
         evento(env, id, 'reserva_iniciada', { medio, vence, proveedor: prov.nombre, verificacion: vivo.detalle })
@@ -166,10 +175,11 @@ export async function iniciarReserva(req, env, ctx, cors) {
       await evento(env, id, 'orden_no_generada', { error: String(err && err.message || err).slice(0, 200) }).run();
     }
   } else {
-    ctx.waitUntil(avisarDuenos(env, [`🏦 ${etiqueta(r)} · Reserva con TRANSFERENCIA pendiente`,
+    ctx.waitUntil(avisarDuenos(env, [`🏦 ${etiqueta(r)} · Nueva solicitud por TRANSFERENCIA (Naranja X)`,
       `${fmtFecha(r.ingreso)} → ${fmtFecha(r.salida)} · ${r.noches} noches · ${r.huespedes} huéspedes`,
-      `Seña a verificar: ${fmtPesos(r.sena)} · vence ${new Date(r.vence_en).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })}`,
-      `${r.nombre} · ${r.telefono}`, 'Cuando veas la transferencia acreditada, marcala en el panel: la confirmación sale sola.', panelUrl(env)].filter(Boolean).join('\n')));
+      `Seña esperada: ${fmtPesos(r.sena)} (total ${fmtPesos(r.total)})`,
+      `Tiene hasta las ${new Date(r.vence_en).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires', hour: '2-digit', minute: '2-digit' })} para subir el comprobante; si no, las fechas se liberan solas.`,
+      `${r.nombre} · ${r.telefono}`, 'Todavía no hace falta hacer nada: te aviso cuando suba el comprobante.', panelUrl(env)].filter(Boolean).join('\n')));
   }
   ctx.waitUntil(notificarHuesped(env, medio === 'transferencia' ? 'transferencia_pendiente' : 'reserva_iniciada', { numero, telefono: r.telefono, email: r.email }));
   return await respuestaInicio(env, id, cors, 201);
@@ -182,7 +192,7 @@ async function respuestaInicio(env, id, cors, status) {
   return json({ ...v, acceso: await tokenAcceso(env, id) }, status, cors);
 }
 
-const fila = (env, id) => env.DB.prepare('SELECT * FROM reservas WHERE id = ?').bind(id).first();
+export const fila = (env, id) => env.DB.prepare('SELECT * FROM reservas WHERE id = ?').bind(id).first();
 
 async function retenerEnGestor(env, r, prov) {
   let res = await prov.retener(r);
@@ -214,7 +224,7 @@ async function cancelarInterna(env, id, motivo, estado = 'cancelada') {
 
 /* ---------- 2) Enlace privado del huésped ---------- */
 
-async function reservaPorAcceso(req, env) {
+export async function reservaPorAcceso(req, env) {
   const t = (req.headers.get('x-acceso') || '').trim();
   if (!/^[A-Za-z0-9_-]{40,60}$/.test(t)) return null;
   return env.DB.prepare('SELECT * FROM reservas WHERE acceso_hash = ?').bind(await sha256(t)).first();
@@ -269,21 +279,42 @@ export async function vistaHuesped(env, r) {
   const casa = await datosCasa(env);
   const vigente = r.vence_en && Date.parse(r.vence_en) > Date.now();
   const rechazado = r.estado === 'pendiente_pago' && (r.mp_estado === 'action_required' || r.mp_estado === 'failed');
+  const trf = esTransferencia(r);
   let texto = TEXTO_ESTADO[r.estado] || r.estado;
-  if (r.estado === 'bloqueo' && r.medio_pago === 'transferencia') texto = 'Fechas retenidas · esperando tu transferencia';
+  // Etapas distintas para el huésped: una solicitud pendiente NUNCA se presenta como reserva confirmada.
+  let etapa = { bloqueo: 'pendiente_pago', pendiente_pago: 'pendiente_pago', pago_en_proceso: 'pago_en_proceso', pago_verificado: 'pago_verificado',
+    confirmada: 'confirmada', vencida: 'vencida', cancelada: 'cancelada', conflicto: 'conflicto' }[r.estado] || r.estado;
+  if (trf && r.estado === 'bloqueo') { texto = 'Solicitud pendiente de transferencia · todavía no es una reserva'; etapa = 'transferencia_pendiente'; }
+  if (trf && r.estado === 'pago_en_proceso') { texto = 'Comprobante recibido · pendiente de verificación'; etapa = 'comprobante_recibido'; }
+  if (trf && r.estado === 'vencida') {
+    texto = r.excepcion === 'pago_tardio' ? 'Comprobante recibido fuera de plazo · lo estamos revisando' : 'El plazo de 60 minutos venció sin comprobante y las fechas se liberaron';
+    if (r.excepcion === 'pago_tardio') etapa = 'comprobante_tardio';
+  }
   if (rechazado) texto = 'Tu pago no se aprobó: podés intentar con otra tarjeta o medio';
-  if (r.estado === 'cancelada') texto = r.excepcion === 'arrepentimiento' ? 'Reserva revocada por tu solicitud de arrepentimiento' : 'Liberaste las fechas: la reserva quedó sin efecto';
+  if (r.estado === 'cancelada') texto = r.excepcion === 'arrepentimiento' ? 'Reserva revocada por tu solicitud de arrepentimiento'
+    : /^transferencia_rechazada/.test(r.excepcion || '') ? 'No pudimos verificar tu transferencia: la solicitud quedó sin efecto. Si transferiste, escribinos por WhatsApp.'
+    : 'Liberaste las fechas: la reserva quedó sin efecto';
+  // WhatsApp del anfitrión: lo decide el servidor según el estado real en la base (nunca el navegador).
+  //  · Transferencia: apenas el comprobante quedó registrado.  · Mercado Pago: cuando el servidor verificó el pago aprobado.
+  const conWhatsApp = casa.contacto && (trf
+    ? !!r.comprobante_en && (['pago_en_proceso', 'pago_verificado', 'confirmada', 'conflicto'].includes(r.estado) || (r.estado === 'vencida' && r.excepcion === 'pago_tardio'))
+    : ['pago_verificado', 'confirmada', 'conflicto'].includes(r.estado) && r.pagado > 0);
+  const nComp = trf ? (await env.DB.prepare('SELECT COUNT(*) n FROM comprobantes WHERE reserva_id = ?').bind(r.id).first()).n : 0;
   const v = {
-    numero: r.numero, estado: r.estado, estado_texto: texto, prueba: r.origen === 'prueba',
+    numero: r.numero, estado: r.estado, etapa, estado_texto: texto, prueba: r.origen === 'prueba',
     ingreso: r.ingreso, salida: r.salida, noches: r.noches, adultos: r.adultos, menores: r.menores, huespedes: r.huespedes,
     precio_noche: r.precio_noche, total: r.total, sena: r.sena, saldo: r.saldo, pagado: r.pagado, moneda: r.moneda,
-    medio_pago: r.medio_pago, vence_en: ['bloqueo', 'pendiente_pago', 'pago_en_proceso'].includes(r.estado) ? r.vence_en : null,
-    // El WhatsApp del anfitrión SOLO se entrega para reservas confirmadas con la seña acreditada, según el estado real en
-    // la base (no depende de nada que venga en la dirección o del navegador). Antes del pago, el canal es «Necesito ayuda».
+    medio_pago: r.medio_pago, vence_en: (['bloqueo', 'pendiente_pago'].includes(r.estado) || (r.estado === 'pago_en_proceso' && !trf)) ? r.vence_en : null,
     nombre: r.nombre, horarios: casa.horarios,
-    contacto_anfitrion: r.estado === 'confirmada' && r.pagado >= r.sena && casa.contacto ? { whatsapp: casa.contacto.whatsapp, nombre: casa.contacto.gestor || null } : null,
-    en_revision: r.estado === 'pago_verificado' && !!r.excepcion,
+    contacto_anfitrion: conWhatsApp ? { whatsapp: casa.contacto.whatsapp, visible: casa.contacto.whatsapp_visible || null, nombre: casa.contacto.gestor || null, texto: textoWhatsApp(r, texto) } : null,
+    en_revision: (r.estado === 'pago_verificado' && !!r.excepcion) || (trf && r.estado === 'pago_en_proceso'),
     puede_liberar: ['bloqueo', 'pendiente_pago'].includes(r.estado) && vigente,
+    // Subida del comprobante: obligatoria dentro de los 60 minutos; se admite uno adicional en revisión y, si venció, uno tardío (revisión manual).
+    subir_comprobante: !trf || nComp >= 3 ? null
+      : r.estado === 'bloqueo' && vigente ? 'obligatorio'
+      : r.estado === 'pago_en_proceso' ? 'adicional'
+      : r.estado === 'vencida' && !r.comprobante_en && Date.now() - Date.parse(r.creada) < 72 * 3600e3 ? 'tardio' : null,
+    comprobante_recibido: trf && r.comprobante_en ? { recibido_en: r.comprobante_en, archivos: nComp, mensaje: r.estado === 'pago_en_proceso' ? MENSAJE_COMPROBANTE : null } : null,
     pago: null, transferencia: null, confirmacion: null, pago_acreditado: null
   };
   if (r.estado === 'pago_verificado' && r.pagado > 0) {
@@ -294,11 +325,14 @@ export async function vistaHuesped(env, r) {
     v.pago = { checkout_url: r.mp_checkout_url || null, rechazado, generar: !r.mp_checkout_url };
   }
   if (r.medio_pago === 'transferencia' && r.estado === 'bloqueo' && vigente && casa.reserva && casa.reserva.pago) {
-    v.transferencia = { alias: casa.reserva.pago.alias, titular: casa.reserva.pago.titular, monto: r.sena };
+    v.transferencia = { entidad: casa.reserva.pago.entidad || 'Naranja X', alias: casa.reserva.pago.alias, titular: casa.reserva.pago.titular, monto: r.sena, total: r.total, vence_en: r.vence_en };
   }
   if (r.estado === 'confirmada') {
+    const pago = (casa.reserva && casa.reserva.pago) || {};
     v.confirmacion = { confirmada_en: r.confirmada_en, direccion: casa.ubicacion && casa.ubicacion.direccion, mapa: casa.ubicacion && casa.ubicacion.mapa,
-      coordenadas: casa.ubicacion && casa.ubicacion.coordenadas, zona: casa.ubicacion && casa.ubicacion.zona, saldo_al_ingresar: r.saldo, sena_acreditada: r.pagado };
+      coordenadas: casa.ubicacion && casa.ubicacion.coordenadas, zona: casa.ubicacion && casa.ubicacion.zona, saldo_al_ingresar: r.saldo, sena_acreditada: r.pagado,
+      total: r.total, formas_pago_saldo: ['Efectivo', `Transferencia a ${pago.entidad || 'Naranja X'}${pago.alias ? ` (alias ${pago.alias})` : ''}`],
+      saldo_cuando: 'Al momento del ingreso (check-in)' };
   }
   if (r.estado === 'conflicto' || (r.estado === 'cancelada' && r.excepcion === 'arrepentimiento')) {
     // Al huésped se le informa la devolución tal como está: "en curso" hasta que Mercado Pago la confirme.
@@ -467,7 +501,8 @@ export async function avisoConfirmada(env, r, vivo) {
     `Saldo al ingresar: ${fmtPesos(r.saldo)}`,
     '',
     '⚠️ ACCIÓN NECESARIA: bloquear inmediatamente estas fechas en Booking y Airbnb.',
-    'El huésped ya recibió su confirmación. No es necesario verificar el pago ni confirmar nuevamente la reserva.',
+    r.medio_pago === 'transferencia' ? `Confirmada por ${r.confirmada_por || 'el panel'}. Escribile al huésped por WhatsApp para avisarle (también lo ve en su enlace privado).`
+      : 'El huésped ya recibió su confirmación. No es necesario verificar el pago ni confirmar nuevamente la reserva.',
     v.reflejo ? 'ℹ️ Una plataforma ya mostraba estas fechas como bloqueo importado desde nuestra web (no es otra reserva).' : null,
     env.ENLACE_CALENDARIO_BOOKING ? `Booking: ${env.ENLACE_CALENDARIO_BOOKING}` : null,
     env.ENLACE_CALENDARIO_AIRBNB ? `Airbnb: ${env.ENLACE_CALENDARIO_AIRBNB}` : null
@@ -486,7 +521,7 @@ export async function recordarBloqueos(env) {
   for (const r of results) await avisoConfirmada(env, r);
 }
 
-async function confirmar(env, r, por, vivo) {
+export async function confirmar(env, r, por, vivo) {
   const t = ahora();
   const res = await env.DB.prepare(`UPDATE reservas SET estado = 'confirmada', confirmada_en = ?, confirmada_por = ?, revision_manual = 0, excepcion = NULL,
     acreditada_en = COALESCE(acreditada_en, ?), cm_estado = CASE WHEN cm_estado = 'retenida' THEN 'confirmada' ELSE cm_estado END, actualizada = ?
@@ -624,11 +659,15 @@ export async function apiAdminReservas(req, env, url, quien) {
   if (p === '/api/admin/reservas' && req.method === 'GET') return json(await listarReservas(env, url.searchParams.get('vista') || 'activas'), 200, sinCache);
   m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})$/);
   if (m && req.method === 'GET') return json(await detalleReserva(env, m[1]), 200, sinCache);
-  m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})\/(acreditar-transferencia|confirmar|cancelar|resolver|bloqueo|reportar-conflicto)$/);
+  m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})\/comprobantes\/(\d+)$/);
+  if (m && req.method === 'GET') return verComprobante(env, m[1], m[2]);
+  m = p.match(/^\/api\/admin\/reservas\/([0-9a-f-]{36})\/(acreditar-transferencia|verificar-transferencia|rechazar-transferencia|mantener-transferencia|modificar|saldo|no-show|cargo-extra|confirmar|cancelar|resolver|bloqueo|reportar-conflicto)$/);
   if (m && req.method === 'POST') {
     const body = await leerJson(req).catch(() => ({}));
-    const acciones = { 'acreditar-transferencia': acreditarTransferencia, confirmar: confirmarManual, cancelar: cancelarPorDueno, resolver: resolverExcepcion,
-      bloqueo: marcarBloqueo, 'reportar-conflicto': reportarConflicto };
+    const op = tipo => (e, id, q, b) => registrarOperacion(e, id, q, b, tipo);
+    const acciones = { 'acreditar-transferencia': verificarTransferencia, 'verificar-transferencia': verificarTransferencia, 'rechazar-transferencia': rechazarTransferencia,
+      'mantener-transferencia': mantenerTransferencia, modificar: modificarReserva, saldo: op('saldo'), 'no-show': op('no-show'), 'cargo-extra': op('cargo-extra'),
+      confirmar: confirmarManual, cancelar: cancelarPorDueno, resolver: resolverExcepcion, bloqueo: marcarBloqueo, 'reportar-conflicto': reportarConflicto };
     return json(await acciones[m[2]](env, m[1], quien, body), 200, sinCache);
   }
   if (p === '/api/admin/pausa' && req.method === 'POST') { const b = await leerJson(req).catch(() => ({})); return json(await cambiarPausa(env, b.pausar === true, quien), 200, sinCache); }
@@ -647,19 +686,24 @@ export async function apiAdminReservas(req, env, url, quien) {
 
 const COLUMNAS = `id, numero, estado, origen, modo, medio_pago, ingreso, salida, noches, huespedes, total, sena, saldo, pagado, nombre, telefono, email,
   vence_en, creada, mp_estado, cm_proveedor, cm_estado, excepcion, revision_manual, confirmada_en, confirmada_por,
-  bloqueado_booking_en, bloqueado_booking_por, bloqueado_airbnb_en, bloqueado_airbnb_por, acreditada_en, aviso_bloqueo_en, verificacion_vivo`;
+  bloqueado_booking_en, bloqueado_booking_por, bloqueado_airbnb_en, bloqueado_airbnb_por, acreditada_en, aviso_bloqueo_en, verificacion_vivo,
+  comprobante_en, revision_limite, monto_recibido, costo_procesamiento, saldo_cobrado_en, no_show_en`;
 
 async function resumen(env) {
   const hoy = new Date().toISOString().slice(0, 10);
-  const [tareas, exc, pend, prox, devs] = await Promise.all([
+  const [tareas, exc, pend, prox, devs, trf] = await Promise.all([
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado = 'confirmada' AND acreditada_en IS NOT NULL AND salida >= ?
       AND (bloqueado_booking_en IS NULL OR bloqueado_airbnb_en IS NULL) ORDER BY ingreso LIMIT 50`).bind(hoy).all(),
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE (revision_manual = 1 OR estado = 'conflicto') AND estado NOT IN ('vencida','cancelada')
       AND NOT (estado = 'pago_verificado' AND excepcion = 'bloqueo_manual_pendiente') ORDER BY actualizada DESC LIMIT 50`).all(),
-    env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado IN ('bloqueo','pendiente_pago','pago_en_proceso') ORDER BY vence_en LIMIT 50`).all(),
+    env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado IN ('bloqueo','pendiente_pago','pago_en_proceso') AND COALESCE(medio_pago, '') <> 'transferencia' ORDER BY vence_en LIMIT 50`).all(),
     env.DB.prepare(`SELECT ${COLUMNAS} FROM reservas WHERE estado = 'confirmada' AND salida >= ? ORDER BY ingreso LIMIT 20`).bind(hoy).all(),
     env.DB.prepare(`SELECT d.id, d.reserva_id, d.monto, d.motivo, d.estado, d.creada, d.mp_order_id, d.intentos, d.ultimo_error, r.numero, r.nombre, r.telefono, r.origen FROM devoluciones d
-      JOIN reservas r ON r.id = d.reserva_id WHERE d.estado = 'pendiente_revision' ORDER BY d.creada DESC LIMIT 50`).all()
+      JOIN reservas r ON r.id = d.reserva_id WHERE d.estado = 'pendiente_revision' ORDER BY d.creada DESC LIMIT 50`).all(),
+    // Transferencias: pendientes de comprobante, comprobantes por verificar y pagos tardíos (con la cantidad de archivos recibidos).
+    env.DB.prepare(`SELECT ${COLUMNAS}, (SELECT COUNT(*) FROM comprobantes c WHERE c.reserva_id = reservas.id) comprobantes FROM reservas
+      WHERE medio_pago = 'transferencia' AND (estado IN ('bloqueo','pago_en_proceso') OR (estado = 'vencida' AND excepcion = 'pago_tardio' AND revision_manual = 1))
+      ORDER BY CASE estado WHEN 'pago_en_proceso' THEN 0 WHEN 'vencida' THEN 1 ELSE 2 END, COALESCE(revision_limite, vence_en) LIMIT 50`).all()
   ]);
   return {
     sistema: {
@@ -668,13 +712,14 @@ async function resumen(env) {
       gestor_bloqueo_verificado: env.SMOOBU_BLOQUEO_VERIFICADO === 'true', pagos_habilitados: env.PAGOS_HABILITADOS === 'true',
       mp_modo: env.MP_MODO || 'prueba', confirmacion_automatica: env.CONFIRMACION_AUTOMATICA === 'true',
       confirmacion_automatica_pruebas: env.CONFIRMACION_AUTOMATICA_PRUEBAS === 'true',
-      retencion_mp_min: Number(env.RETENCION_MP_MINUTOS || 30), retencion_transferencia_h: Number(env.RETENCION_TRANSFERENCIA_HORAS || 48),
+      retencion_mp_min: Number(env.RETENCION_MP_MINUTOS || 30), retencion_transferencia_min: Number(env.RETENCION_TRANSFERENCIA_MINUTOS || 60),
       telegram: !!(String(env.TELEGRAM_BOT_TOKEN || '').trim() && String(env.TELEGRAM_CHAT_ID || '').trim()),
       prueba_real_habilitada: env.PRUEBA_REAL_HABILITADA === 'true', prueba_real_monto: Number(env.PRUEBA_REAL_MONTO || 0),
       modelo_calendario: env.MODELO_CALENDARIO || 'manual', anticipacion_minima_h: Number(env.ANTICIPACION_MINIMA_HORAS || 0),
       enlace_booking: (env.ENLACE_CALENDARIO_BOOKING || '').trim() || null, enlace_airbnb: (env.ENLACE_CALENDARIO_AIRBNB || '').trim() || null
     },
-    tareas_bloqueo: tareas.results, excepciones: exc.results, pendientes: pend.results, proximas: prox.results, devoluciones: devs.results
+    tareas_bloqueo: tareas.results, excepciones: exc.results, pendientes: pend.results, proximas: prox.results, devoluciones: devs.results,
+    transferencias: trf.results
   };
 }
 
@@ -689,31 +734,15 @@ async function listarReservas(env, vista) {
 }
 
 async function detalleReserva(env, id) {
-  const r = await env.DB.prepare(`SELECT ${COLUMNAS}, adultos, menores, precio_noche, observaciones, cm_ref, mp_order_id, mp_estado_detalle FROM reservas WHERE id = ?`).bind(id).first();
+  const r = await env.DB.prepare(`SELECT ${COLUMNAS}, adultos, menores, precio_noche, observaciones, cm_ref, mp_order_id, mp_estado_detalle, dni, mayor_edad FROM reservas WHERE id = ?`).bind(id).first();
   if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
-  const [ev, pagos, devs] = await Promise.all([
+  const [ev, pagos, devs, comps] = await Promise.all([
     env.DB.prepare('SELECT fecha, tipo, detalle FROM eventos WHERE reserva_id = ? ORDER BY id').bind(id).all(),
     env.DB.prepare('SELECT id, monto, estado, estado_detalle, medio, modo_prueba, recibido FROM pagos WHERE reserva_id = ?').bind(id).all(),
-    env.DB.prepare('SELECT id, monto, motivo, estado, creada FROM devoluciones WHERE reserva_id = ?').bind(id).all()
+    env.DB.prepare('SELECT id, monto, motivo, estado, creada FROM devoluciones WHERE reserva_id = ?').bind(id).all(),
+    env.DB.prepare('SELECT id, creado, tipo, tamano FROM comprobantes WHERE reserva_id = ? ORDER BY id').bind(id).all()
   ]);
-  return { reserva: r, eventos: ev.results, pagos: pagos.results, devoluciones: devs.results };
-}
-
-async function acreditarTransferencia(env, id, quien) {
-  const r = await fila(env, id);
-  if (!r) throw new ErrorUsuario('no_encontrado', 'Reserva inexistente.', 404);
-  if (r.medio_pago !== 'transferencia' || r.estado !== 'bloqueo') throw new ErrorUsuario('estado_invalido', `No corresponde: la reserva está "${r.estado}".`, 409);
-  const n = (await env.DB.prepare('SELECT COUNT(*) n FROM noches WHERE reserva_id = ?').bind(id).first()).n;
-  if (n !== r.noches) throw new ErrorUsuario('sin_retencion', 'Las fechas ya no están retenidas para esta reserva.', 409);
-  const t = ahora();
-  await env.DB.batch([
-    env.DB.prepare(`UPDATE reservas SET estado = 'pago_verificado', pagado = sena, saldo = total - sena, vence_en = NULL, actualizada = ? WHERE id = ? AND estado = 'bloqueo'`).bind(t, id),
-    env.DB.prepare(`INSERT INTO pagos (id, reserva_id, monto, estado, estado_detalle, medio, modo_prueba, recibido) VALUES (?, ?, ?, 'processed', 'acreditada_verificada_por_duenos', 'transferencia', ?, ?)`)
-      .bind('TRF-' + crypto.randomUUID(), id, r.sena, r.origen === 'prueba' ? 1 : 0, t),
-    evento(env, id, 'transferencia_acreditada', { por: quien, monto: r.sena })
-  ]);
-  const resultado = await intentarConfirmacion(env, id);
-  return { numero: r.numero, resultado, reserva: await fila(env, id).then(x => ({ estado: x.estado, excepcion: x.excepcion })) };
+  return { reserva: r, eventos: ev.results, pagos: pagos.results, devoluciones: devs.results, comprobantes: comps.results };
 }
 
 // Casillas «Bloqueado en Booking» / «Bloqueado en Airbnb» (quién y cuándo queda registrado).

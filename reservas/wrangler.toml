@@ -74,7 +74,8 @@ ENLACE_CALENDARIO_BOOKING = ""
 ENLACE_CALENDARIO_AIRBNB = ""
 RETENCION_MP_MINUTOS = "30"
 ORDEN_MARGEN_MIN = "5"
-RETENCION_TRANSFERENCIA_HORAS = "48"
+# Transferencia a Naranja X: 60 min para transferir y subir el comprobante; con comprobante, sin vencimiento (alerta a las 12 h).
+RETENCION_TRANSFERENCIA_MINUTOS = "60"
 # Smoobu (fase 2): id de la casa en Smoobu, canal propio, y si ya se COMPROBÓ que una retención por API cierra Booking y Airbnb.
 SMOOBU_APARTAMENTO_ID = ""
 SMOOBU_CANAL_ID = "13"

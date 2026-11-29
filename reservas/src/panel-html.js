@@ -39,6 +39,45 @@ dialog{border:0;border-radius:12px;max-width:760px;width:94vw;padding:18px;box-s
 </main>
 <dialog id="dlg"><div id="dlg-c"></div><button id="dlg-x">Cerrar</button></dialog>
 <script>
+document.addEventListener('click', async function (e) {
+  var b = e.target.closest('button[data-trf]'); if (!b) return;
+  var a = b.dataset.trf, id = b.dataset.id, u = '/api/admin/reservas/' + id + '/', r;
+  try {
+    if (a === 'ver-comp') {
+      var cid = b.dataset.c; if (!cid) { var dd = await api(u.slice(0, -1)); if (!dd.comprobantes.length) return alert('Sin comprobantes.'); cid = dd.comprobantes[dd.comprobantes.length - 1].id; }
+      var w = window.open('', '_blank'); var rr = await fetch(u + 'comprobantes/' + cid, { headers: H() }); if (!rr.ok) { if (w) w.close(); return alert('No se pudo abrir el comprobante.'); }
+      var url = URL.createObjectURL(await rr.blob()); if (w) w.location = url; else location.href = url; return;
+    }
+    if (a === 'confirmar') {
+      var m = prompt('Importe que VISTE ACREDITADO en Naranja X (seña esperada: ' + p(b.dataset.sena) + '). Solo números:', b.dataset.sena); if (m === null) return;
+      var body = { monto: Number(String(m).replace(/[^0-9]/g, '')) };
+      r = await post(u + 'verificar-transferencia', body);
+      if (r.resultado === 'importe_mayor' && confirm(r.mensaje + '\n\n¿Aceptar la diferencia y confirmar?')) { body.aceptar_diferencia = true; r = await post(u + 'verificar-transferencia', body); }
+      if (r.resultado === 'disponibilidad_no_verificada' && confirm(r.mensaje + '\n\n¿Ya revisaste Booking y Airbnb y están libres? Aceptar confirma la reserva.')) { body.forzar_disponibilidad = true; r = await post(u + 'verificar-transferencia', body); }
+    }
+    if (a === 'mantener') { var n = prompt('Dejar pendiente de revisión (las fechas quedan protegidas). Nota opcional:'); if (n === null) return; r = await post(u + 'mantener-transferencia', { nota: n }); }
+    if (a === 'rechazar') {
+      var mo = prompt('Motivo del rechazo:\n1 = la transferencia no se acreditó\n2 = comprobante inválido o falso\n3 = conflicto de disponibilidad\n4 = lo pidió el huésped\n5 = otro', '1'); if (mo === null) return;
+      var mot = { 1: 'no_acreditada', 2: 'comprobante_invalido', 3: 'conflicto_disponibilidad', 4: 'pedido_del_huesped', 5: 'otro' }[mo.trim()]; if (!mot) return alert('Elegí un número del 1 al 5.');
+      var nt = prompt('Nota (opcional):') || ''; if (!confirm('¿Rechazar la solicitud y liberar las fechas?')) return; r = await post(u + 'rechazar-transferencia', { motivo: mot, nota: nt });
+    }
+    if (a === 'modificar') {
+      var ing = prompt('Nueva fecha de ingreso (AAAA-MM-DD):', b.dataset.ing); if (ing === null) return; var sal = prompt('Nueva fecha de salida (AAAA-MM-DD):', b.dataset.sal); if (sal === null) return;
+      var ad = prompt('Adultos:', b.dataset.ad); if (ad === null) return; var me = prompt('Menores:', b.dataset.me); if (me === null) return;
+      var cb = { ingreso: ing.trim(), salida: sal.trim(), adultos: Number(ad), menores: Number(me) }, sim = await post(u + 'modificar', cb);
+      if (!sim.disponible) return alert('No disponible: ' + sim.detalle_disponibilidad);
+      if (!confirm('Nuevo total: ' + p(sim.nuevo.total) + ' (diferencia ' + p(sim.diferencia) + ').\nNuevo saldo a pagar al ingresar: ' + p(sim.nuevo.saldo) + '.\n\n¿El huésped ACEPTÓ este nuevo precio? Aceptar aplica el cambio.')) return;
+      cb.aplicar = true; cb.acepto_huesped = true; cb.nota = prompt('Nota del cambio (opcional):') || ''; r = await post(u + 'modificar', cb); r.mensaje = 'Reserva modificada. Nuevo saldo al ingresar: ' + p(r.nuevo.saldo) + '.';
+    }
+    if (a === 'saldo') { var md = prompt('Medio del saldo: 1 = efectivo · 2 = transferencia a Naranja X', '1'); if (md === null) return; var im = prompt('Importe cobrado:', b.dataset.saldo); if (im === null) return; r = await post(u + 'saldo', { medio: md.trim() === '2' ? 'transferencia' : 'efectivo', monto: Number(String(im).replace(/[^0-9]/g, '')) }); }
+    if (a === 'no-show') { if (!confirm('¿Registrar que el huésped no se presentó? Las fechas siguen bloqueadas hasta la salida contratada.')) return; r = await post(u + 'no-show', { nota: prompt('Nota (opcional):') || '' }); }
+    if (a === 'cargo') {
+      var cm = prompt('Motivo: 1 = daños · 2 = limpieza extraordinaria · 3 = rotura · 4 = servicio acordado · 5 = otro', '1'); if (cm === null) return; var ci = prompt('Importe:'); if (ci === null) return; var cr = prompt('Respaldo (descripción, fotos, presupuesto):'); if (cr === null) return;
+      r = await post(u + 'cargo-extra', { motivo: { 1: 'danos', 2: 'limpieza_extraordinaria', 3: 'rotura', 4: 'servicio_acordado', 5: 'otro' }[cm.trim()], monto: Number(String(ci).replace(/[^0-9]/g, '')), nota: cr });
+    }
+    if (r) { alert(r.mensaje || 'Listo.'); var dl = document.getElementById('dlg'); if (dl && dl.open) dl.close(); mostrar(actual); }
+  } catch (err) { alert(err.message); }
+});
 var H = function () { var c = sessionStorage.getItem('clave'); return c ? { 'x-admin-clave': c } : {}; };
 var api = async function (u, o) { o = o || {}; var h = Object.assign({ 'content-type': 'application/json' }, H(), o.headers || {}); var r = await fetch(u, Object.assign({}, o, { headers: h })); var d = await r.json().catch(function () { return {}; }); if (r.status === 401) { document.getElementById('login').hidden = false; throw new Error('no autorizado'); } if (!r.ok) { var er = new Error(d.mensaje || d.error || r.status); er.codigo = d.error; throw er; } return d; };
 var post = function (u, b) { return api(u, { method: 'POST', body: JSON.stringify(b || {}) }); };
@@ -65,7 +104,14 @@ var MOTIVOS = {
   sin_retencion: 'Seña acreditada, pero las noches ya no estaban retenidas: no se confirmó.',
   pausa_de_emergencia: 'Seña acreditada durante la pausa de emergencia: revisá y confirmá.',
   conflicto_reportado_por_duenos: 'Conflicto reportado por ustedes: corresponde devolver el 100 % de la seña.',
-  ocupado_en_calendario_importado: 'Las fechas figuraban ocupadas en Booking o Airbnb: devolver el 100 % de la seña.'
+  ocupado_en_calendario_importado: 'Las fechas figuraban ocupadas en Booking o Airbnb: devolver el 100 % de la seña.',
+  pago_parcial: 'Transferencia por un importe MENOR que la seña: no se confirmó. Las fechas siguen protegidas.',
+  importe_mayor: 'Transferencia por un importe MAYOR que la seña: confirmá marcando «aceptar la diferencia» si es correcto.',
+  pago_tardio: 'Comprobante enviado DESPUÉS del plazo de 60 min: las fechas se habían liberado. Verificá el pago; al confirmar se intenta retenerlas de nuevo.',
+  pago_tardio_sin_fechas: 'Pago tardío y las fechas ya no están libres: devolver por transferencia.',
+  conflicto_otra_plataforma: 'Booking o Airbnb muestran esas fechas ocupadas: NO confirmar sin revisar. Si hay otra reserva, rechazar y devolver.',
+  disponibilidad_no_verificada: 'No se pudo consultar Booking/Airbnb: revisalos a mano antes de confirmar.',
+  revision_demorada: 'Pasaron más de 12 h desde el comprobante sin verificar. Las fechas siguen protegidas hasta que lo resuelvas.'
 };
 var motivo = function (r) { return MOTIVOS[r.excepcion] || (r.estado === 'conflicto' ? 'Conflicto con el pago (' + esc(r.excepcion || 'revisar') + '): corresponde devolver la seña.' : esc(r.excepcion || '')); };
 var etiq = function (r) { return '<span class="e ' + r.estado + '">' + (ESTADOS[r.estado] || r.estado) + '</span>' + (r.origen === 'prueba' ? '<span class="e prueba">prueba</span>' : ''); };
@@ -75,7 +121,7 @@ var boton = function (txt, accion, id, cls) { return '<button class="' + (cls ||
 
 async function verResumen() {
   var d = await api('/api/admin/resumen'), s = d.sistema, el = $('#v-resumen'), h = '';
-  var tb = d.tareas_bloqueo || [], nAt = d.excepciones.length + tb.length + d.devoluciones.length;
+  var tb = d.tareas_bloqueo || [], nAt = d.excepciones.length + tb.length + d.devoluciones.length + (d.transferencias || []).filter(function (x) { return x.estado !== 'bloqueo'; }).length;
   $('#tabs [data-t=resumen]').innerHTML = 'Resumen' + (nAt ? '<span class="n">' + nAt + '</span>' : '');
   if (s.pausa) h += '<div class="s" style="border:2px solid #964d2c"><b>⛔ Reservas automáticas en PAUSA de emergencia.</b> No se inician reservas nuevas y ninguna seña se confirma sola.' + boton('Reanudar reservas automáticas', 'pausa-off', 0, 'pri') + '</div>';
   if (tb.length) {
@@ -91,13 +137,28 @@ async function verResumen() {
         boton('Ver detalle', 'ver', r.id) + boton('Hay conflicto (fechas ya ocupadas)', 'conflicto', r.id, 'no') + '</div>';
     }).join('');
   }
+  var tr = d.transferencias || [];
+  h += '<h2>Transferencias a Naranja X (' + tr.length + ')</h2><p class="m">Un comprobante NO prueba que el dinero ingresó: confirmá solo después de verlo acreditado en Naranja X. Con comprobante, las fechas nunca se liberan solas.</p>';
+  h += tr.length ? tr.map(function (r) {
+    var limite = r.estado === 'bloqueo' ? 'Debe subir el comprobante antes de: <b>' + fh(r.vence_en) + '</b> (si no, se libera sola)'
+      : r.estado === 'vencida' ? '<b>Pago tardío</b>: comprobante del ' + fh(r.comprobante_en) + '. Las fechas se habían liberado.'
+      : 'Comprobante recibido ' + fh(r.comprobante_en) + ' · revisar antes de: <b>' + fh(r.revision_limite) + '</b>' + (r.revision_limite && new Date(r.revision_limite) < new Date() ? ' <b class="msg">(VENCIDO: sigue protegida hasta que la resuelvas)</b>' : '');
+    var est = r.estado === 'bloqueo' ? 'esperando comprobante' : r.estado === 'vencida' ? 'pago tardío' : 'pendiente de verificación';
+    return '<div class="s"' + (r.estado !== 'bloqueo' ? ' style="border:2px solid #c98a1b"' : '') + '><span class="e ' + r.estado + '">' + est + '</span>' + (r.origen === 'prueba' ? '<span class="e prueba">prueba</span>' : '') + linea(r) +
+      '<p class="msg" style="color:inherit">Monto esperado (seña 50 %): <b>' + p(r.sena) + '</b> · total ' + p(r.total) + (r.monto_recibido ? ' · verificado: <b>' + p(r.monto_recibido) + '</b>' : '') + '</p>' +
+      '<div class="m">' + limite + ' · comprobantes: ' + (r.comprobantes || 0) + '</div>' + (r.excepcion ? '<p class="msg">' + motivo(r) + '</p>' : '') +
+      (r.comprobantes ? '<button data-trf="ver-comp" data-id="' + r.id + '">Ver comprobante</button>' : '') +
+      '<button class="pri" data-trf="confirmar" data-id="' + r.id + '" data-sena="' + r.sena + '">Confirmar (ya lo vi en Naranja X)</button>' +
+      (r.estado === 'vencida' ? '' : '<button data-trf="mantener" data-id="' + r.id + '">Dejar pendiente de revisión</button>') +
+      '<button class="no" data-trf="rechazar" data-id="' + r.id + '">Rechazar</button>' + boton('Ver detalle', 'ver', r.id) + '</div>';
+  }).join('') : '<p class="vacio">No hay transferencias pendientes.</p>';
   h += '<h2>Requieren su atención (' + d.excepciones.length + ')</h2>';
   h += d.excepciones.length ? d.excepciones.map(function (r) { return '<div class="s">' + etiq(r) + linea(r) + '<p class="msg">' + motivo(r) + '</p>' + boton('Ver detalle', 'ver', r.id) + (r.estado === 'pago_verificado' ? boton('Confirmar reserva', 'confirmar', r.id, 'pri') : '') + boton('Marcar como resuelto', 'resolver', r.id) + '</div>'; }).join('') : '<p class="vacio">Nada pendiente. El sistema está funcionando solo. ✓</p>';
   if (d.devoluciones.length) h += '<h2>Devoluciones pendientes (' + d.devoluciones.length + ')</h2>' + d.devoluciones.map(function (x) { return '<div class="s">' + (x.origen === 'prueba' ? '<span class="e prueba">prueba</span>' : '') + '<b>' + esc(x.numero) + '</b> · devolver <b>' + p(x.monto) + '</b> · ' + esc(x.nombre) + ' · ' + esc(x.telefono) + '<div class="m">' + esc(MOTIVOS[x.motivo] || x.motivo) + ' · ' + fh(x.creada) + (x.intentos ? ' · intentos: ' + x.intentos : '') + '</div>' + (x.ultimo_error ? '<p class="msg">Último error de Mercado Pago: ' + esc(x.ultimo_error) + '</p>' : '') + '<p class="m">El dinero todavía NO se devolvió.</p>' + (/^ORD/i.test(x.mp_order_id || '') ? boton('Devolver con Mercado Pago', 'dev-ejecutar', x.id, 'pri') : '') + boton('Ya la devolví por otro medio', 'dev-realizada', x.id) + boton('Descartar', 'dev-descartada', x.id) + '</div>'; }).join('');
   h += '<h2>En curso: esperando pago (' + d.pendientes.length + ')</h2>';
-  h += d.pendientes.length ? d.pendientes.map(function (r) { return '<div class="s">' + etiq(r) + linea(r) + '<div class="m">Retenida hasta ' + fh(r.vence_en) + '</div>' + (r.medio_pago === 'transferencia' && r.estado === 'bloqueo' ? boton('Seña acreditada (transferencia verificada)', 'acreditar', r.id, 'pri') : '') + boton('Ver detalle', 'ver', r.id) + (['bloqueo', 'pendiente_pago'].includes(r.estado) ? boton('Cancelar y liberar fechas', 'cancelar', r.id, 'no') : '') + '</div>'; }).join('') : '<p class="vacio">No hay pagos en curso.</p>';
+  h += d.pendientes.length ? d.pendientes.map(function (r) { return '<div class="s">' + etiq(r) + linea(r) + '<div class="m">Retenida hasta ' + fh(r.vence_en) + '</div>' + boton('Ver detalle', 'ver', r.id) + (['bloqueo', 'pendiente_pago'].includes(r.estado) ? boton('Cancelar y liberar fechas', 'cancelar', r.id, 'no') : '') + '</div>'; }).join('') : '<p class="vacio">No hay pagos en curso.</p>';
   h += '<h2>Próximas llegadas confirmadas (' + d.proximas.length + ')</h2>';
-  h += d.proximas.length ? d.proximas.map(function (r) { return '<div class="s">' + etiq(r) + linea(r) + '<div class="m">Saldo a cobrar al ingresar: <b>' + p(r.saldo) + '</b> · confirmada ' + (r.confirmada_por === 'automatica' ? 'automáticamente' : 'por ' + esc(r.confirmada_por)) + ' el ' + fh(r.confirmada_en) + '</div>' + boton('Ver detalle', 'ver', r.id) + '</div>'; }).join('') : '<p class="vacio">No hay llegadas confirmadas.</p>';
+  h += d.proximas.length ? d.proximas.map(function (r) { return '<div class="s">' + etiq(r) + linea(r) + '<div class="m">Saldo a cobrar al ingresar (efectivo o transferencia a Naranja X): <b>' + p(r.saldo) + '</b>' + (r.saldo_cobrado_en ? ' ✓ cobrado ' + fh(r.saldo_cobrado_en) : '') + (r.no_show_en ? ' · <b>no se presentó</b>' : '') + ' · confirmada ' + (r.confirmada_por === 'automatica' ? 'automáticamente' : 'por ' + esc(r.confirmada_por)) + ' el ' + fh(r.confirmada_en) + '</div>' + boton('Ver detalle', 'ver', r.id) + '</div>'; }).join('') : '<p class="vacio">No hay llegadas confirmadas.</p>';
   var ar = (await api('/api/admin/arrepentimientos')).arrepentimientos, arP = ar.filter(function (x) { return x.estado === 'recibida'; });
   if (arP.length) $('#tabs [data-t=resumen]').innerHTML = 'Resumen<span class="n">' + (nAt + arP.length) + '</span>';
   var arH = '<h2>Arrepentimientos (' + arP.length + ' sin responder)</h2><p class="m">Botón de arrepentimiento: hay que responder dentro de las 24 h. No es una cancelación voluntaria común.</p>';
@@ -124,7 +185,7 @@ function pintarSistema(s) {
     '<div class="kv"><small>Gestor cierra Booking/Airbnb</small>' + si(s.gestor_bloqueo_verificado, 'Verificado', 'No verificado') + '</div>' +
     '<div class="kv"><small>Confirmación automática</small>' + si(s.confirmacion_automatica, 'Activada', 'Apagada') + '</div>' +
     '<div class="kv"><small>Cobros con Mercado Pago</small>' + si(s.pagos_habilitados, 'Activados', 'Apagados') + ' <span class="m">(' + esc(s.mp_modo) + ')</span></div>' +
-    '<div class="kv"><small>Retención para pagar</small><b>' + s.retencion_mp_min + ' min (Mercado Pago) · ' + s.retencion_transferencia_h + ' h (transferencia)</b></div>' +
+    '<div class="kv"><small>Retención para pagar</small><b>' + s.retencion_mp_min + ' min (Mercado Pago) · ' + s.retencion_transferencia_min + ' min para subir el comprobante (transferencia); con comprobante, sin vencimiento</b></div>' +
     '<div class="kv"><small>Interruptor de emergencia</small>' + (s.pausa ? '<b class="nn">EN PAUSA</b><br>' + boton('Reanudar', 'pausa-off', 0, 'pri') : '<b class="si">Funcionando</b><br>' + boton('Pausar reservas automáticas', 'pausa-on', 0, 'no')) + '</div>' +
     '<div class="kv"><small>Devoluciones por conflicto</small><b>' + (s.devolucion_automatica ? 'Automáticas (verificadas en Mercado Pago)' : 'Con un clic desde el panel') + '</b></div>' +
     '<div class="kv"><small>Avisos por Telegram</small>' + si(s.telegram, 'Configurados', 'Sin configurar') + '<br><button id="tg-probar">Enviar aviso de prueba</button> <span id="tg-msg" class="m"></span></div></div>' +
@@ -147,9 +208,14 @@ async function verDetalle(id) {
   var d = await api('/api/admin/reservas/' + id), r = d.reserva;
   $('#dlg-c').innerHTML = '<h2>' + etiq(r) + ' Reserva ' + esc(r.numero || r.id.slice(0, 8)) + '</h2>' + linea(r) +
     (r.excepcion ? '<p class="msg">' + motivo(r) + '</p>' : '') +
-    '<p class="m">Total ' + p(r.total) + ' · seña ' + p(r.sena) + ' · pagado ' + p(r.pagado) + ' · saldo ' + p(r.saldo) + ' · ' + r.adultos + ' adultos, ' + r.menores + ' menores' + (r.observaciones ? '<br>Nota: ' + esc(r.observaciones) : '') + '<br>Gestor: ' + esc(r.cm_proveedor || '—') + ' (' + esc(r.cm_estado || '—') + (r.cm_ref ? ', ref ' + esc(r.cm_ref) : '') + ') · Mercado Pago: ' + esc(r.mp_estado || '—') + '</p>' +
+    '<p class="m">Total ' + p(r.total) + ' · seña ' + p(r.sena) + ' · pagado ' + p(r.pagado) + ' · saldo ' + p(r.saldo) + ' · ' + r.adultos + ' adultos, ' + r.menores + ' menores' + '<br>Titular: DNI ' + esc(r.dni || '—') + (r.mayor_edad ? ' · declaró ser mayor de 18' : '') + ' · costo de procesamiento interno: ' + p(r.costo_procesamiento) + (r.monto_recibido ? ' · transferencia verificada: ' + p(r.monto_recibido) : '') + (r.observaciones ? '<br>Nota: ' + esc(r.observaciones) : '') + '<br>Gestor: ' + esc(r.cm_proveedor || '—') + ' (' + esc(r.cm_estado || '—') + (r.cm_ref ? ', ref ' + esc(r.cm_ref) : '') + ') · Mercado Pago: ' + esc(r.mp_estado || '—') + '</p>' +
     '<h3>Pagos</h3>' + (d.pagos.length ? d.pagos.map(function (x) { return '<div class="ev">' + p(x.monto) + ' · ' + esc(x.estado) + ' ' + esc(x.estado_detalle || '') + ' · ' + esc(x.medio || '') + (x.modo_prueba ? ' · prueba' : '') + ' · ' + fh(x.recibido) + '</div>'; }).join('') : '<p class="m">Sin pagos.</p>') +
     (d.devoluciones.length ? '<h3>Devoluciones</h3>' + d.devoluciones.map(function (x) { return '<div class="ev">' + p(x.monto) + ' · ' + esc(x.estado) + ' · ' + esc(x.motivo) + '</div>'; }).join('') : '') +
+    (d.comprobantes && d.comprobantes.length ? '<h3>Comprobantes de transferencia</h3>' + d.comprobantes.map(function (c) { return '<div class="ev">' + fh(c.creado) + ' · ' + esc(c.tipo) + ' · ' + Math.round(c.tamano / 1024) + ' KB <button data-trf="ver-comp" data-id="' + r.id + '" data-c="' + c.id + '">Ver</button></div>'; }).join('') : '') +
+    (r.estado === 'confirmada' ? '<h3>Operación</h3><button data-trf="modificar" data-id="' + r.id + '" data-ing="' + r.ingreso + '" data-sal="' + r.salida + '" data-ad="' + r.adultos + '" data-me="' + r.menores + '">Cambiar fechas o huéspedes</button>' +
+      (r.saldo_cobrado_en ? '' : '<button data-trf="saldo" data-id="' + r.id + '" data-saldo="' + r.saldo + '">Registrar saldo cobrado</button>') +
+      (r.no_show_en ? '' : '<button data-trf="no-show" data-id="' + r.id + '">Registrar que no se presentó</button>') +
+      '<button data-trf="cargo" data-id="' + r.id + '">Registrar cargo extraordinario</button>' : '') +
     '<p><button id="dl-enlace" data-id="' + r.id + '">Obtener enlace privado del huésped (para reenviárselo)</button> <span id="dl-res" class="m"></span></p>' +
     '<h3>Historial</h3>' + d.eventos.map(function (e) { return '<div class="ev"><b>' + esc(e.tipo.replace(/_/g, ' ')) + '</b> · ' + fh(e.fecha) + '</div>'; }).join('');
   var de = $('#dl-enlace'); if (de) de.onclick = async function () { if (!confirm('Antes de reenviar el enlace, verificá la identidad del huésped: nombre, teléfono y correo deben coincidir con los de la reserva. El enlace da acceso a su comprobante. ¿Continuar?')) return; try { var x = await post('/api/admin/reservas/' + de.dataset.id + '/enlace'); $('#dl-res').innerHTML = '<input readonly style="width:100%" value="' + esc(x.enlace) + '"> Copialo y enviáselo por WhatsApp. Quedó registrado en el historial.'; } catch (e) { alert(e.message); } };

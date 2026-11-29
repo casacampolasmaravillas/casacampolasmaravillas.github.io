@@ -94,8 +94,9 @@ const icsB = await ics('booking'), icsA = await ics('airbnb'), icsT = await ics(
 ok(tieneFechas(icsB, F5) && tieneFechas(icsA, F5) && tieneFechas(icsT, F5), 'las fechas aprobadas aparecen en los calendarios para Booking, Airbnb y general');
 ok(!tieneFechas(icsB, F), 'las aprobaciones de PRUEBA no se exportan a las plataformas');
 ok(!/Laura|Ana|2664|example\.com/.test(icsB + icsA + icsT), 'los calendarios no contienen nombres, teléfonos ni mails');
-const ext = (await (await fetch('https://casacampolasmaravillas.github.io/data/ocupadas-sync.json')).json()).ocupadas || [];
+const ext = (await (await fetch('http://127.0.0.1:8790/sitio/data/ocupadas-sync.json')).json()).ocupadas || [];
 const delBooking = ext.find(b => b.fuente === 'booking'), delAirbnb = ext.find(b => b.fuente === 'airbnb');
+ok(!!delBooking && !!delAirbnb, 'copia fija de Booking/Airbnb disponible');
 if (delBooking) ok(!tieneFechas(icsB, [delBooking.desde, delBooking.hasta]), 'a Booking no se le devuelven sus propias reservas');
 if (delAirbnb) ok(!icsA.includes(`DTSTART;VALUE=DATE:${delAirbnb.desde.replace(/-/g, '')}\r\nDTEND;VALUE=DATE:${delAirbnb.hasta.replace(/-/g, '')}`), 'a Airbnb no se le devuelven sus propias reservas');
 r = await admin(`/api/admin/solicitudes/${idReal}/rechazar`, { motivo: 'fin de prueba' });
@@ -114,7 +115,7 @@ const s7 = await (await solicitar(F7, { telefono: '2664 777888' })).json();
 L = await lista(); const i7 = L.find(x => x.numero === s7.numero).id;
 await admin(`/api/admin/solicitudes/${i7}/aprobar`, { horas: 1, segundos_prueba: 5 });
 await esperar(6500);
-await fetch(BASE + '/__scheduled?cron=*/5+*+*+*+*'); await esperar(800);
+await (await fetch(BASE + '/__scheduled?cron=*/5+*+*+*+*')).text();
 L = await lista(); ok(L.find(x => x.id === i7).estado === 'vencida' && (await cotizar(F7, true)).disponible === true, 'vence: solicitud "vencida" y fechas liberadas');
 
 console.log(fallas ? `\n${fallas} pruebas fallaron` : '\nTodas las pruebas de solicitudes pasaron');

@@ -2,7 +2,7 @@
 // Telegram, iCal, Access y un gestor de canales con la API de Smoobu), el Worker público (8787) y el del panel (8788).
 // Uso (desde reservas/): node pruebas/correr-todo.mjs            → todas
 //                        node pruebas/correr-todo.mjs smoobu ical → solo esas
-import { spawn, execSync } from 'node:child_process';
+import { spawn, spawnSync, execSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
 const PERSIST = path.join(os.homedir(), '.cc-reservas-local');
@@ -14,7 +14,7 @@ const v = o => Object.entries(o).flatMap(([k, x]) => ['--var', `${k}:${x}`]);
 
 // Servicios simulados: los usan los dos Workers.
 const SIM = 'http://127.0.0.1:8790';
-const COMUNES = { INTERNO_SECRETO: 'secreto-interno-de-pruebas-0123456789abcdef', TARIFAS_DINAMICAS: 'false', MP_API_BASE: SIM, ORDEN_MIN_SEGUNDOS: 3, MP_GRACIA_SEG: 0, RECHAZO_GRACIA_SEG: 4, TURNSTILE_API_BASE: SIM, TURNSTILE_HOSTNAMES: 'localhost', TELEGRAM_API_BASE: SIM };
+const COMUNES = { SITE_URL: SIM + '/sitio', INTERNO_SECRETO: 'secreto-interno-de-pruebas-0123456789abcdef', TARIFAS_DINAMICAS: 'false', MP_API_BASE: SIM, ORDEN_MIN_SEGUNDOS: 3, MP_GRACIA_SEG: 0, RECHAZO_GRACIA_SEG: 4, TURNSTILE_API_BASE: SIM, TURNSTILE_HOSTNAMES: 'localhost', TELEGRAM_API_BASE: SIM };
 const SMOOBU = { PROVEEDOR_DISPONIBILIDAD: 'smoobu', SMOOBU_API_BASE: SIM, SMOOBU_API_KEY: 'clave-smoobu-simulada', SMOOBU_API_SECRET: 'secreto-smoobu-simulado-0123456789',
   SMOOBU_APARTAMENTO_ID: 501, SMOOBU_WEBHOOK_TOKEN: 'token-webhook-gestor-simulado-0123456789abcdef', GESTOR_RECONCILIAR_CADA_MIN: 1, MODELO_CALENDARIO: 'gestor' };
 const baterias = [
@@ -24,7 +24,7 @@ const baterias = [
   ['reservas', 'pruebas/pruebas.mjs', {}],
   ['tarifas', 'pruebas/pruebas-tarifas.mjs', { TARIFAS_DINAMICAS: 'true' }],
   ['auto-produccion', 'pruebas/pruebas-automaticas.mjs', {}, 'produccion'],
-  ['auto-ical', 'pruebas/pruebas-automaticas.mjs', { PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true', ANTICIPACION_MINIMA_HORAS: 72, PRUEBA_REAL_HABILITADA: 'true', PRUEBA_REAL_MONTO: 100, MP_ACCESS_TOKEN_PROD: 'APP_USR-simulado-0123456789abcdef0123456789abcdef-1', MP_WEBHOOK_SECRET_PROD: 'secreto-webhook-produccion-simulado-0123456789' }, 'ical'],
+  ['auto-ical', 'pruebas/pruebas-automaticas.mjs', { REVISION_TRANSFERENCIA_HORAS: 0.002, PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true', ANTICIPACION_MINIMA_HORAS: 72, PRUEBA_REAL_HABILITADA: 'true', PRUEBA_REAL_MONTO: 100, MP_ACCESS_TOKEN_PROD: 'APP_USR-simulado-0123456789abcdef0123456789abcdef-1', MP_WEBHOOK_SECRET_PROD: 'secreto-webhook-produccion-simulado-0123456789' }, 'ical'],
   ['auto-smoobu', 'pruebas/pruebas-automaticas.mjs', { ...SMOOBU, SMOOBU_BLOQUEO_VERIFICADO: 'true', PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true' }, 'smoobu'],
   ['auto-smoobu-sin-verificar', 'pruebas/pruebas-automaticas.mjs', { ...SMOOBU, PRUEBAS_USAN_PROVEEDOR: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true' }, 'smoobu_sin_verificar'],
   ['auto-aislamiento', 'pruebas/pruebas-automaticas.mjs', { ...SMOOBU, SMOOBU_BLOQUEO_VERIFICADO: 'true', CONFIRMACION_AUTOMATICA_PRUEBAS: 'true' }, 'aislamiento']
@@ -56,4 +56,10 @@ for (const [nombre, archivo, extra, escenario] of baterias) {
 }
 simulado.kill();
 fs.rmSync(PERSIST, { recursive: true, force: true });
+// Transferencias con reloj controlado y sin red (deterministas, no necesitan wrangler).
+if (!elegidas.length || elegidas.some(e => 'reloj'.includes(e))) {
+  const p = spawnSync(process.execPath, ['pruebas/pruebas-reloj.mjs'], { encoding: 'utf8' });
+  const t = (p.stdout || '') + (p.stderr || ''), oks = (t.match(/^  OK /gm) || []).length, mal = t.split(String.fromCharCode(10)).filter(l => l.startsWith('  MAL') || /Error/.test(l));
+  resultado.reloj = { ok: oks, fallas: mal }; console.log(`== reloj: ${oks} OK, ${mal.length} fallas`); mal.forEach(l => console.log('   ' + l));
+}
 process.exit(Object.values(resultado).some(r => r.fallas.length) ? 1 : 0);
