@@ -55,7 +55,7 @@ PANEL_URL ="https://panel-casacampo.reservas-casacampo.workers.dev"
 
 # --- Reserva automática (Fase 1). Todo APAGADO en producción hasta autorización. ---
 # whatsapp = recorrido actual · solicitud = aprobación manual · instantanea = reserva y seña sin intervención
-MODO_RESERVA = "whatsapp"
+MODO_RESERVA = "instantanea"
 # ical = sin gestor de canales (NUNCA permite confirmar solo) · smoobu = gestor de canales (fase 2)
 PROVEEDOR_DISPONIBILIDAD = "ical"
 # Solo reservas de PRUEBA (validadas con CLAVE_PRUEBAS): usan un proveedor simulado y nunca bloquean fechas reales.

@@ -343,7 +343,9 @@
     if (p == null) return null;
     const total = p * n; return { total, sena: total * SENA / 100, saldo: total - total * SENA / 100 };
   };
-  const medioElegido = () => ($('#form input[name=medio]:checked') || {}).value || 'mercadopago';
+  // Tarjeta (Mercado Pago) solo si está habilitada en casa.json; en el modo prueba privado se ofrece para probarla.
+  const conTarjeta = () => !!(CASA && CASA.pago_tarjeta_en_linea) || !!clavePrueba();
+  const medioElegido = () => ($('#form input[name=medio]:checked') || {}).value || (conTarjeta() ? 'mercadopago' : 'transferencia');
   const TEXTOS_TERMINOS = {
     instantanea: [
       'La <strong>seña es el 50 %</strong> del total. El <strong>50 % restante se paga al ingresar</strong>.',
@@ -353,6 +355,14 @@
       'La persona titular debe ser <strong>mayor de 18 años</strong>, presentar su DNI al ingresar y es responsable del grupo y de sus visitas durante la estadía. Se respetan las <a href="#normas">normas de la casa</a>.',
       'Los intereses o costos de financiación del medio de pago que elijas quedan a tu cargo.',
       'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
+      'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 11:00.'
+    ],
+    instantanea_transferencia: [
+      'La <strong>seña es el 50 %</strong> del total y se paga por <strong>transferencia a Naranja X</strong>. Tenés <strong>60 minutos</strong> para transferir y subir la imagen del comprobante; si no, las fechas se liberan.',
+      'La reserva se confirma <strong>cuando verificamos que el dinero ingresó</strong>: enviar el comprobante todavía no la confirma. Mientras tanto tus fechas quedan protegidas y ves el estado en tu enlace privado.',
+      'El 50 % restante se paga <strong>al ingresar</strong>, en efectivo o por transferencia a Naranja X. No se cobra depósito de garantía.',
+      'La persona titular debe ser <strong>mayor de 18 años</strong>, presentar su DNI al ingresar y es responsable del grupo y de sus visitas durante la estadía. Se respetan las <a href="#normas">normas de la casa</a>.',
+      'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda.',
       'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 11:00.'
     ],
     solicitud: [
@@ -369,7 +379,8 @@
     if (terminosOriginales === null) terminosOriginales = ul.innerHTML;
     // Horarios tomados de la configuración real (casa.json), no escritos a mano.
     
-    ul.innerHTML = TEXTOS_TERMINOS[modo] ? TEXTOS_TERMINOS[modo].map(t => `<li>${t}</li>`).join('') : terminosOriginales;
+    const claveTerm = modo === 'instantanea' && !conTarjeta() ? 'instantanea_transferencia' : modo;
+    ul.innerHTML = TEXTOS_TERMINOS[claveTerm] ? TEXTOS_TERMINOS[claveTerm].map(t => `<li>${t}</li>`).join('') : terminosOriginales;
     if (modo === 'instantanea') { marcarPaso(2); restaurarBorrador(); }
     // Resumen fijo de la estadía, con la opción de volver a cambiar fechas o huéspedes sin perder los datos cargados.
     let res = $('#form-res');
@@ -391,8 +402,8 @@
     if (modo === 'instantanea' && !medios && conTransferencia) {
       medios = document.createElement('fieldset'); medios.id = 'medios'; medios.className = 'medios';
       medios.innerHTML = `<legend>¿Cómo querés pagar la seña?</legend>
-        <label class="medio"><input type="radio" name="medio" value="mercadopago" checked><span><b>Tarjeta de crédito o débito (Mercado Pago)</b><small>Se confirma al aprobarse el pago</small></span></label>
-        <label class="medio"><input type="radio" name="medio" value="transferencia"><span><b>Transferencia a Naranja X</b><small>Mismo precio. Tenés 60 minutos para transferir y subir la imagen del comprobante; confirmamos cuando verificamos que el dinero ingresó</small></span></label>`;
+        ${conTarjeta() ? '<label class="medio"><input type="radio" name="medio" value="mercadopago" checked><span><b>Tarjeta de crédito o débito (Mercado Pago)</b><small>Se confirma al aprobarse el pago</small></span></label>' : ''}
+        <label class="medio"><input type="radio" name="medio" value="transferencia"${conTarjeta() ? '' : ' checked'}><span><b>Transferencia a Naranja X</b><small>Mismo precio. Tenés 60 minutos para transferir y subir la imagen del comprobante; confirmamos cuando verificamos que el dinero ingresó</small></span></label>`;
       f.insertBefore(medios, $('.terms', f));
       medios.addEventListener('change', actualizarFormulario);
     }
@@ -441,7 +452,9 @@
       const p = $('#contacto p'); if (p) p.textContent = 'Escribinos y te respondemos a la brevedad.';
     }
     const faq = [...$$('#faq details')].find(d => /Cómo reservo/.test(d.querySelector('summary').textContent));
-    if (faq) faq.querySelector('p').textContent = 'Elegí fechas y huéspedes, completá tus datos y pagá la seña del 50 % con Mercado Pago. La confirmación es automática: la ves al instante, con tu comprobante. No hace falta crear una cuenta.';
+    if (faq) faq.querySelector('p').textContent = conTarjeta()
+      ? 'Elegí fechas y huéspedes, completá tus datos y pagá la seña del 50 % con tarjeta (Mercado Pago) o por transferencia a Naranja X. No hace falta crear una cuenta.'
+      : 'Elegí fechas y huéspedes, completá tus datos y transferí la seña del 50 % a Naranja X. Tenés 60 minutos para subir la imagen del comprobante; confirmamos la reserva cuando verificamos que el dinero ingresó. No hace falta crear una cuenta.';
     // 2) Los cuatro pasos del recorrido.
     const ol = document.createElement('ol'); ol.id = 'pasos'; ol.className = 'pasos'; ol.setAttribute('aria-label', 'Pasos de la reserva');
     ol.innerHTML = PASOS.map(t => `<li>${t}</li>`).join('');

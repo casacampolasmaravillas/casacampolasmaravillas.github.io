@@ -30,7 +30,7 @@ ENVIO_LINK_AUTOMATICO = "false"
 MP_MODO = "prueba"
 CANAL_HUESPED = "ninguno"
 # Mismos interruptores que el Worker público (el panel acredita transferencias y puede disparar la confirmación):
-MODO_RESERVA = "whatsapp"
+MODO_RESERVA = "instantanea"
 PROVEEDOR_DISPONIBILIDAD = "ical"
 CONFIRMACION_AUTOMATICA = "false"
 CONFIRMACION_AUTOMATICA_PRUEBAS = "true"

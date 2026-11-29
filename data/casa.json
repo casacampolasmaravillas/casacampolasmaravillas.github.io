@@ -3,7 +3,7 @@
   "tipo": "Casa de campo completa para familias y grupos",
   "ubicacion": {
     "zona": "Provincia de Córdoba, cerca del límite con San Luis y de Villa de Merlo, al pie de las Sierras de los Comechingones",
-    "mapa": "https://maps.google.com/?cid=15777393030500797253",
+    "mapa": "https://www.google.com/maps/place/Casa+Campo+Las+Maravillas/@-32.3041018,-65.0323261,17z/data=!3m1!4b1!4m6!3m5!1s0x95d2e100358d4385:0xdaf48f5e78b94b45!8m2!3d-32.3041064!4d-65.0297512!16s%2Fg%2F11mzq1vf40",
     "cerca": [
       {
         "lugar": "Villa de Merlo (centro)"
@@ -18,7 +18,11 @@
         "lugar": "Aeropuerto Valle del Conlara"
       }
     ],
-    "_nota": "Dirección exacta, pin y distancias pendientes de verificación por los dueños. Requisito antes de activar la reserva en línea: el huésped debe conocer la ubicación exacta antes de pagar."
+    "_nota": "Pin confirmado por el dueño el 29/11/2026 (ficha de Google Maps). La calle no se publica porque no está confirmada.",
+    "coordenadas": {
+      "lat": -32.3041064,
+      "lng": -65.0297512
+    }
   },
   "contacto": {
     "gestor": "Gonzalo Amir Biassi",
@@ -139,5 +143,8 @@
   "_nota_ocupadas": "Cada bloque ocupa las noches desde 'desde' (ingreso) hasta el día anterior a 'hasta' (salida). El día de salida queda libre para un nuevo ingreso.",
   "ocupadas": [],
   "tarifas_dinamicas": true,
-  "transferencia_en_linea": true
+  "transferencia_en_linea": true,
+  "modo_reserva": "instantanea",
+  "pago_tarjeta_en_linea": false,
+  "_nota_modo": "modo_reserva instantanea = reservas en línea. pago_tarjeta_en_linea false = solo transferencia a Naranja X (Mercado Pago apagado)."
 }

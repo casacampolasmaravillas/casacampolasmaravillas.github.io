@@ -81,13 +81,17 @@ r = await mi('x'.repeat(43)); ok(r.status === 404, 'enlace privado inventado: 40
 r = await mi('corto'); ok(r.status === 404, 'enlace mal formado: 404');
 
 if (ESC === 'produccion') {
-  console.log('\n1) Configuración de producción: todo apagado');
+  console.log('\n1) Configuración de producción: reservas en línea SOLO por transferencia; cobros con tarjeta y confirmación automática apagados');
   const salud = await j(await fetch(BASE + '/api/salud'));
-  ok(salud.modo_reserva === 'whatsapp' && salud.pagos_habilitados === false && salud.confirmacion_automatica === false && salud.modo_mercado_pago === 'prueba', 'modo WhatsApp, pagos reales y confirmación automática apagados');
+  ok(salud.modo_reserva === 'instantanea' && salud.pagos_habilitados === false && salud.confirmacion_automatica === false && salud.modo_mercado_pago === 'prueba', 'reservas en línea; cobros con tarjeta, Mercado Pago productivo y confirmación automática apagados');
   const saludP = await j(await fetch(BASE + '/api/salud', { headers: { 'x-clave-pruebas': CLAVE } }));
   ok(saludP.modo_reserva === 'instantanea', 'con la clave de pruebas, la web privada usa el recorrido automático');
-  r = await reservar(F, { conClave: false }); ok(r.status === 403 && r.error === 'no_habilitado', 'reserva pública: cerrada (403)');
-  r = await reservar(F); ok(r.status === 201 && /^CC-\d{6}-[A-Z0-9]{4}$/.test(r.numero) && r.acceso && r.pago && r.pago.checkout_url, `reserva de prueba: número ${r.numero}, enlace privado y botón de pago`);
+  r = await reservar(F, { conClave: false }); ok(r.status === 403 && r.error === 'no_habilitado' && /Mercado Pago/.test(r.mensaje), 'reserva pública con tarjeta: rechazada (403, Mercado Pago no habilitado)');
+  const T0 = fechas(3); let rt = await reservar(T0, { conClave: false, medio: 'transferencia' });
+  ok(rt.status === 201 && !rt.prueba && rt.etapa === 'transferencia_pendiente' && rt.transferencia && rt.transferencia.alias === 'gonzalobiassi1' && !rt.pago, 'reserva pública por transferencia: habilitada (solicitud pendiente, alias de Naranja X, sin Mercado Pago)');
+  let dt = await det(rt.numero); ok(dt.origen === 'web' && dt.noches_retenidas === 3 && dt.estado === 'bloqueo', 'la solicitud real retiene las fechas mientras se espera el comprobante');
+  r = await reservar(F); ok(r.status === 201, 'preparación: reserva de prueba con tarjeta');
+  ok(r.status === 201 && /^CC-\d{6}-[A-Z0-9]{4}$/.test(r.numero) && r.acceso && r.pago && r.pago.checkout_url, `reserva de prueba: número ${r.numero}, enlace privado y botón de pago`);
   // Configuración autorizada: confirmación automática SOLO para reservas de prueba (proveedor simulado); para huéspedes reales, apagada.
   const tg0 = (await telegram()).length;
   let d = await pagar(r.numero, APROBADO);
@@ -154,11 +158,11 @@ if (ESC === 'produccion') {
   await pagar(r.numero, APROBADO); vv = await mi(r.acceso);
   await confirmarFinal(r.numero); vv = await mi(r.acceso);
   ok(vv.estado === 'confirmada' && vv.contacto_anfitrion && /^\d{10,15}$/.test(vv.contacto_anfitrion.whatsapp), 'confirmada con la seña acreditada: recién ahí se entrega el contacto del anfitrión');
-  ok(vv.confirmacion.sena_acreditada === vv.sena && vv.horarios && vv.horarios.ingreso && vv.confirmacion.zona && vv.confirmacion.mapa && !vv.confirmacion.direccion && !vv.confirmacion.coordenadas, 'comprobante: seña acreditada, horarios, zona y ficha de Google Maps (sin dirección ni coordenadas no verificadas)');
+  ok(vv.confirmacion.sena_acreditada === vv.sena && vv.horarios && vv.horarios.ingreso && vv.confirmacion.zona && vv.confirmacion.mapa && !vv.confirmacion.direccion && vv.confirmacion.coordenadas, 'comprobante: seña acreditada, horarios, zona, mapa y ubicación confirmada (sin calle no verificada)');
   const ayuda = (body, h = {}) => fetch(BASE + '/api/ayuda', { method: 'POST', headers: { 'content-type': 'application/json', ...h }, body: JSON.stringify({ turnstile: 'ok', ...body }) }).then(async x => ({ status: x.status, ...(await x.json()) }));
   let t0 = (await telegram()).length;
   let ay = await ayuda({ nombre: 'Ana', contacto: 'ana@example.com', mensaje: 'Consulta' });
-  ok(ay.status === 403, 'ayuda pública con el sitio en modo WhatsApp: cerrada');
+  ok(ay.status === 200, 'ayuda pública abierta con el sitio en modo en línea (canal del huésped antes de pagar)');
   ay = await ayuda({ nombre: 'Ana', contacto: 'ana@example.com', mensaje: 'No puedo completar el pago' }, { 'x-clave-pruebas': CLAVE });
   ok(ay.status === 200 && (await nuevosTg(t0)).some(t => /🆘/.test(t) && /No puedo completar el pago/.test(t) && /ana@example.com/.test(t)), '«Necesito ayuda»: la consulta llega a los dueños por Telegram con el contacto del visitante');
   t0 = (await telegram()).length;
