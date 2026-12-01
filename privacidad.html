@@ -38,6 +38,7 @@
       <li><strong>Si pagás por transferencia:</strong> la imagen del comprobante que subís (puede mostrar tu nombre, tu banco o billetera y datos de la operación), con la fecha y hora de recepción. La usamos solo para verificar el pago; la verificación la hacemos nosotros en nuestra cuenta, sin conexión automática con ningún banco.</li>
       <li><strong>Al usar «Necesito ayuda» o el Botón de arrepentimiento:</strong> nombre, correo o teléfono, número de reserva y el mensaje que envíes, con la fecha y hora de la solicitud.</li>
       <li><strong>Datos técnicos:</strong> para prevenir abusos, la verificación de seguridad (Cloudflare Turnstile) analiza datos de tu navegador y tu dirección IP; en las solicitudes de arrepentimiento guardamos un código derivado (no reversible) de la dirección IP. Tu navegador guarda en su propio almacenamiento local un borrador del formulario (sin el DNI) y el enlace privado de tu reserva.</li>
+      <li><strong>Estadísticas de visitas:</strong> medimos visitas a la página con Cloudflare Web Analytics, que no usa cookies ni identifica a las personas: solo vemos datos agregados (páginas vistas, sitio de origen, país y tipo de dispositivo).</li>
     </ul>
     <p>Los datos de nombre, teléfono, correo y, del titular, el DNI y la mayoría de edad son necesarios para tomar la reserva; sin ellos no podemos hacerlo.</p>
   </section>
@@ -56,7 +57,7 @@
   <section>
     <h2>4. Servicios que intervienen</h2>
     <ul>
-      <li><strong>Cloudflare</strong> (servidor de reservas, base de datos, almacenamiento privado de los comprobantes de transferencia, panel de administración y verificación Turnstile): almacena y procesa los datos de las reservas.</li>
+      <li><strong>Cloudflare</strong> (servidor de reservas, base de datos, almacenamiento privado de los comprobantes de transferencia, panel de administración, verificación Turnstile y estadísticas de visitas sin cookies): almacena y procesa los datos de las reservas.</li>
       <li><strong>Mercado Pago</strong>: procesa los pagos con tarjeta y sus devoluciones según sus propias políticas.</li>
       <li><strong>Telegram</strong>: los dueños reciben avisos internos con los datos necesarios de cada reserva (nombre, teléfono, fechas, cantidad de huéspedes, importes y mensajes). Los avisos <strong>no incluyen el DNI ni la imagen del comprobante</strong>.</li>
       <li><strong>GitHub Pages</strong> (alojamiento de la página) y <strong>Google Fonts</strong> (tipografías): reciben datos técnicos de la conexión, como la dirección IP, al cargar la página.</li>

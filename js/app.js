@@ -30,7 +30,7 @@
   ];
   // [número de foto, categoría, descripción] en el orden en que se muestran
   const FOTOS = [
-    [21, 'exterior', 'Frente de la casa'], [7, 'pileta', 'Pileta'], [12, 'interior', 'Living comedor'],
+    [21, 'exterior', 'Frente de la casa'], [7, 'pileta', 'Pileta exclusiva de la casa'], [12, 'interior', 'Living comedor'],
     [3, 'parque', 'Mesas largas en el parque'], [31, 'dormitorios', 'Dormitorio con cama doble e individual'],
     [20, 'vistas', 'Vista a las sierras'], [14, 'interior', 'Cocina equipada'], [6, 'pileta', 'Pileta y parque'],
     [15, 'interior', 'Living'], [27, 'parque', 'Mesa de exterior con vista a las sierras'], [23, 'exterior', 'Frente y cochera'],
@@ -39,8 +39,8 @@
     [1, 'exterior', 'Frente de la casa'], [28, 'pileta', 'Sombrilla junto a la pileta'], [13, 'interior', 'Comedor'],
     [26, 'parque', 'Mesa bajo los árboles'], [19, 'vistas', 'Vista al parque y la pileta'], [16, 'interior', 'Living'],
     [8, 'parque', 'Hamaca paraguaya'], [10, 'exterior', 'Balcón de ingreso'], [11, 'interior', 'Comedor y cocina'],
-    [9, 'parque', 'Asador'], [17, 'interior', 'Living'], [38, 'exterior', 'Ingreso y escalera a la terraza'],
-    [2, 'parque', 'Parque'], [22, 'parque', 'Parque'], [24, 'exterior', 'Tranquera de ingreso'],
+    [9, 'parque', 'Asador para el grupo'], [17, 'interior', 'Living'], [38, 'exterior', 'Ingreso y escalera a la terraza'],
+    [2, 'parque', 'Parque con árboles'], [22, 'parque', 'Parque con árboles y sombra'], [24, 'exterior', 'Tranquera de ingreso'],
     [25, 'exterior', 'Ingreso a la propiedad'], [33, 'dormitorios', 'Placard'], [34, 'dormitorios', 'Vestidor'],
     [35, 'dormitorios', 'Vestidor'], [36, 'bano', 'Ducha'], [37, 'bano', 'Baño']
   ];
