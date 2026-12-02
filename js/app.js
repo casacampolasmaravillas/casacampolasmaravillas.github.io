@@ -329,6 +329,23 @@
   $('#btn-limpiar').onclick = () => { st.in = st.out = null; setMsg(''); $('#form').hidden = true; $('#done').hidden = true; renderCal(); renderQuote(); };
   $('#btn-seguir').onclick = () => { $('#form').hidden = false; $('#done').hidden = true; configurarFormulario(); prepararTurnstile(); $('#form').scrollIntoView({ behavior: 'smooth', block: 'start' }); $('#form [name=nombre]').focus({ preventScroll: true }); };
 
+  /* Preguntas frecuentes de los modos WhatsApp y solicitud. No van en el HTML para que los buscadores solo lean
+     las condiciones vigentes (reserva en línea por transferencia). Si uno de esos modos se activa, se agregan
+     antes de la pregunta equivalente del modo actual. */
+  const PREGUNTAS_OTROS_MODOS = [
+    "<details data-solo-modo=\"whatsapp solicitud\"><summary>¿Cómo reservo?</summary><p>Elegí fechas y cantidad de huéspedes en el calendario, completá tus datos y envianos la solicitud por WhatsApp. No hace falta crear ninguna cuenta.</p></details>",
+    "<details data-solo-modo=\"whatsapp solicitud\"><summary>¿Cómo se confirma la reserva?</summary><p>Con una seña del 50 % por transferencia. La reserva queda confirmada cuando la seña está acreditada y te lo confirmamos.</p></details>",
+    "<details data-solo-modo=\"whatsapp solicitud\"><summary>¿Cuánto tiempo me guardan las fechas?</summary><p>Si todavía no abonaste la seña, tus fechas quedan con preferencia por 48 horas. Después se liberan.</p></details>"
+  ];
+  function insertarPreguntasOtrosModos() {
+    const actuales = [...document.querySelectorAll('details[data-solo-modo="instantanea"]')];
+    PREGUNTAS_OTROS_MODOS.forEach(h => {
+      const tit = (h.match(/<summary>(.*?)<\/summary>/) || [])[1];
+      const par = actuales.find(d => d.querySelector('summary').textContent === tit);
+      if (par) par.insertAdjacentHTML('beforebegin', h);
+    });
+  }
+
   /* ---------- MODO DE RESERVA ----------
      whatsapp    (actual): el formulario arma un mensaje de WhatsApp.
      solicitud   : la solicitud se registra en el servidor y los dueños aprueban.
@@ -843,6 +860,7 @@
     activarModoPrueba();
     prepararModoAutomatico();
     // Textos que dependen del modo vigente (WhatsApp hoy; reserva automática cuando se active)
+    if (modoWeb() !== 'instantanea') insertarPreguntasOtrosModos();
     document.querySelectorAll('[data-solo-modo]').forEach(el => { el.hidden = !el.dataset.soloModo.split(' ').includes(modoWeb()); });
     renderCal(); renderGuests();
     if (data.api_reservas && data.cotizacion_en_linea) {

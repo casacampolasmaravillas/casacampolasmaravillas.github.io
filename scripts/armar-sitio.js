@@ -13,7 +13,7 @@ const OUT = path.join(ROOT, '_site');
 
 // Archivos y carpetas que forman la web pública.
 const PUBLICOS = [
-  'index.html', 'reserva.html', 'arrepentimiento.html', 'robots.txt', 'sitemap.xml', 'llms.txt',
+  'index.html', 'reserva.html', 'arrepentimiento.html', 'robots.txt', 'sitemap.xml', 'llms.txt', 'favicon.ico', 'favicon.svg',
   'css', 'js', 'img',
   'data/casa.json', 'data/ocupadas-sync.json'
 ];
