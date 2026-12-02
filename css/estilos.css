@@ -144,6 +144,11 @@ h4 { margin: 0 0 .5rem; font-size: 1rem; }
 .day.start.end { background: none; }
 .day.start .day__n, .day.end .day__n { background: var(--sage); color: #fff; text-decoration: none; }
 .day.co:not(.end) .day__n { box-shadow: inset 0 0 0 1.5px #c9bfae; }
+/* Días de cambio, como en Booking y Airbnb: mitad libre y mitad ocupada, sin tachar */
+.day.half-in .day__n { background: linear-gradient(135deg, transparent 50%, var(--busy) 50%); border-radius: 8px; }
+.day.half-out .day__n { background: linear-gradient(135deg, var(--busy) 50%, transparent 50%); border-radius: 8px; }
+.day.half-in.end .day__n, .day.half-out.start .day__n { background: var(--sage); }
+.lg--half { background: linear-gradient(135deg, #fff 50%, var(--busy) 50%); border: 1px solid var(--line); }
 .cal__legend { list-style: none; display: flex; flex-wrap: wrap; gap: 1.2rem; padding: 0; margin: 1rem 0 0; font-size: .85rem; color: var(--muted); }
 .lg { display: inline-block; width: 14px; height: 14px; border-radius: 4px; margin-right: .4rem; vertical-align: -2px; }
 .lg--free { border: 1.5px solid var(--line); }

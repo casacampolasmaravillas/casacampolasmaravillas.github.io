@@ -150,19 +150,23 @@
       html += '<span></span>'.repeat(lead);
       for (let d = 1; d <= days; d++) {
         const s = iso(new Date(first.getFullYear(), first.getMonth(), d));
-        const isBusy = busy.has(s);
+        const isBusy = busy.has(s), prevBusy = busy.has(addDays(s, -1));
+        const cambioEntra = isBusy && !prevBusy;   // empieza otra reserva: mañana libre, noche ocupada
+        const cambioSale = !isBusy && prevBusy;    // termina otra reserva: mañana ocupada, noche libre
         const cls = ['day']; let dis = s < today || s > maxDate || (minVenta && s < minVenta);
-        if (isBusy) cls.push('busy');
+        if (isBusy && !cambioEntra) cls.push('busy');
+        if (cambioEntra) cls.push('half-in');
+        if (cambioSale) cls.push('half-out');
         if (s === today) cls.push('today');
         if (st.in && !st.out) {
           // eligiendo salida: se puede salir el día que empieza otra reserva
           if (s > st.in && limitOut && s > limitOut) dis = true;
           if (isBusy && s === limitOut) { cls.push('co'); } else if (isBusy) dis = true;
-        } else if (isBusy) dis = true;
+        } else if (isBusy && !cambioEntra) dis = true;
         if (s === st.in) cls.push('start');
         if (s === st.out) cls.push('end');
         if (st.in && st.out && s > st.in && s < st.out) cls.push('in');
-        html += `<button type="button" class="${cls.join(' ')}" data-d="${s}" ${dis ? 'disabled' : ''} aria-label="${fmtDate(s)}${isBusy ? ', ocupado' : ''}"><span class="day__n">${d}</span></button>`;
+        html += `<button type="button" class="${cls.join(' ')}" data-d="${s}" ${dis ? 'disabled' : ''} aria-label="${fmtDate(s)}${cambioEntra ? ', ocupado desde la noche: se puede elegir como día de salida' : isBusy ? ', ocupado' : cambioSale ? ', libre desde la tarde: se puede elegir como día de ingreso' : ''}"><span class="day__n">${d}</span></button>`;
       }
       wrap.insertAdjacentHTML('beforeend', html + '</div></div>');
     }
@@ -173,7 +177,7 @@
   function pick(s) {
     setMsg('');
     if (!st.in || st.out || s <= st.in) {
-      if (busy.has(s)) return;
+      if (busy.has(s)) { if (!busy.has(addDays(s, -1))) setMsg(`El ${fmtDate(s)} está ocupado desde la noche: podés elegirlo como día de salida. Primero elegí el día de ingreso.`); return; }
       st.in = s; st.out = null;
     } else {
       const n = nightsBetween(st.in, s);
