@@ -325,6 +325,13 @@ input[aria-invalid="true"] { border-color: var(--terra); }
 .pay__alias b { font-size: 1.3rem; letter-spacing: .02em; }
 
 /* Location */
+/* Reseñas de Google */
+.revs { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1.25rem; }
+.rev { margin: 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 1.4rem 1.5rem; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: .7rem; }
+.rev__stars { margin: 0; color: #c98a2b; letter-spacing: .12em; font-size: 1.05rem; }
+.rev blockquote { margin: 0; font-family: var(--serif); font-size: 1.15rem; line-height: 1.4; flex: 1; }
+.rev figcaption { color: var(--muted); font-size: .88rem; }
+.revs__mas { margin-top: 1.75rem; text-align: center; }
 .loc { display: grid; grid-template-columns: 1.1fr 1fr; gap: 2rem; align-items: start; }
 .loc__map iframe { width: 100%; aspect-ratio: 4/3; border: 0; border-radius: var(--r); box-shadow: var(--shadow); margin-bottom: 1rem; background: var(--busy); }
 .loc__btns { display: flex; flex-wrap: wrap; gap: .6rem; }
