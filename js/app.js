@@ -363,11 +363,19 @@
     ],
     instantanea_transferencia: [
       'La <strong>seña es el 50 %</strong> del total y se paga por <strong>transferencia a Naranja X</strong>. Tenés <strong>60 minutos</strong> para transferir y subir la imagen del comprobante; si no, las fechas se liberan.',
-      'La reserva se confirma <strong>cuando verificamos que el dinero ingresó</strong>: enviar el comprobante todavía no la confirma. Mientras tanto tus fechas quedan protegidas y ves el estado en tu enlace privado.',
+      'Con el comprobante enviado, tus fechas quedan protegidas mientras verificamos el pago: la revisión inicial es dentro de las <strong>12 horas</strong> y, si necesitamos más tiempo, siguen protegidas hasta que te respondamos.',
+      'La reserva se confirma <strong>recién cuando verificamos que la transferencia está acreditada</strong>: enviar el comprobante todavía no la confirma. Ves el estado en tu enlace privado.',
       'El 50 % restante se paga <strong>al ingresar</strong>, en efectivo o por transferencia a Naranja X. No se cobra depósito de garantía.',
       'La persona titular debe ser <strong>mayor de 18 años</strong>, presentar su DNI al ingresar y es responsable del grupo y de sus visitas durante la estadía. Se respetan las <a href="#normas">normas de la casa</a>.',
       'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda.',
       'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 11:00.'
+    ],
+    whatsapp: [
+      'Para reservar se abona una <strong>seña del 50 %</strong> por transferencia. El <strong>50 % restante se paga al ingresar</strong>.',
+      'La reserva queda <strong>confirmada cuando la seña está acreditada</strong> y te lo confirmamos. Enviar la solicitud o el comprobante todavía no la confirma.',
+      'Si no se abona la seña, tus fechas quedan con <strong>preferencia por 48 horas</strong>. Después se liberan.',
+      'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda.',
+      'Ingreso desde las 15:00 (si llegás más tarde, avisanos) · Salida hasta las 11:00. Ver las <a href="#normas">normas de la casa</a>.'
     ],
     solicitud: [
       'Enviar la solicitud <strong>no reserva las fechas ni tiene costo</strong>. Revisamos la disponibilidad y te respondemos.',
