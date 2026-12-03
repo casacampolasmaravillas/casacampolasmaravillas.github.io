@@ -30,12 +30,13 @@
   ];
   // [número de foto, categoría, descripción] en el orden en que se muestran
   const FOTOS = [
-    [21, 'exterior', 'Frente de la casa'], [7, 'pileta', 'Pileta exclusiva de la casa'], [12, 'interior', 'Living comedor'],
-    [3, 'parque', 'Mesas largas en el parque'], [31, 'dormitorios', 'Dormitorio con cama doble e individual'],
-    [20, 'vistas', 'Vista a las sierras'], [14, 'interior', 'Cocina equipada'], [6, 'pileta', 'Pileta y parque'],
-    [15, 'interior', 'Living'], [27, 'parque', 'Mesa de exterior con vista a las sierras'], [23, 'exterior', 'Frente y cochera'],
+    [7, 'pileta', 'Pileta exclusiva de la casa, rodeada de parque'], [21, 'exterior', 'Frente de la casa de campo'],
+    [3, 'parque', 'Mesas largas en el parque'], [12, 'interior', 'Living comedor con sofá cama esquinero'],
+    [6, 'pileta', 'Pileta y parque'], [31, 'dormitorios', 'Dormitorio con cama matrimonial e individual'],
+    [20, 'vistas', 'Vista a las sierras'], [14, 'interior', 'Cocina equipada'], [5, 'parque', 'Asador y mesas'],
+    [27, 'parque', 'Mesa de exterior con vista a las sierras'], [15, 'interior', 'Living'], [23, 'exterior', 'Frente y cochera'],
     [32, 'dormitorios', 'Dormitorio'], [4, 'pileta', 'Parque junto a la pileta'], [29, 'interior', 'Comedor, cocina y living'],
-    [18, 'bano', 'Baño'], [5, 'parque', 'Asador y mesas'], [30, 'vistas', 'Vista desde el living'],
+    [18, 'bano', 'Baño'], [30, 'vistas', 'Vista desde el living'],
     [1, 'exterior', 'Frente de la casa'], [28, 'pileta', 'Sombrilla junto a la pileta'], [13, 'interior', 'Comedor'],
     [26, 'parque', 'Mesa bajo los árboles'], [19, 'vistas', 'Vista al parque y la pileta'], [16, 'interior', 'Living'],
     [8, 'parque', 'Hamaca paraguaya'], [10, 'exterior', 'Balcón de ingreso'], [11, 'interior', 'Comedor y cocina'],
@@ -881,6 +882,6 @@
       }).catch(() => { });
     }
   }).catch(() => {
-    $('#cal-months').innerHTML = '<p>No pudimos cargar el calendario. Escribinos por WhatsApp y te pasamos disponibilidad y precio.</p>';
+    $('#cal-months').innerHTML = '<p>No pudimos cargar el calendario. Recargá la página en unos minutos; si sigue sin cargar, usá «Necesito ayuda», al final de la página.</p>';
   });
 })();

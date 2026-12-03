@@ -38,19 +38,23 @@
     "camas": [
       {
         "ambiente": "Dormitorio 1",
-        "detalle": "1 cama doble y 1 cama individual"
+        "detalle": "1 cama matrimonial y 1 cama individual"
       },
       {
         "ambiente": "Dormitorio 2",
-        "detalle": "1 cama doble y 1 cama individual"
+        "detalle": "1 cama matrimonial y 1 cama individual"
       },
       {
         "ambiente": "Dormitorio 3",
-        "detalle": "1 cama doble y 1 cama individual"
+        "detalle": "1 cama matrimonial y 1 cama individual"
+      },
+      {
+        "ambiente": "Adicional",
+        "detalle": "1 cama individual adicional, cuando hace falta"
       },
       {
         "ambiente": "Living",
-        "detalle": "1 sofá cama"
+        "detalle": "1 sofá cama esquinero amplio (living comedor)"
       }
     ],
     "servicios": [
@@ -113,7 +117,7 @@
     "limpieza": "Devolver la casa en condiciones equivalentes. Daños o suciedad extraordinaria: cargo justificado y documentado.",
     "camaras": "Cámaras de seguridad únicamente en exteriores.",
     "titular": "Mayor de 18 años, con DNI; responsable del grupo y de sus visitas.",
-    "cunas": "No hay cunas ni camas supletorias."
+    "cunas": "No hay cunas. Hay una cama individual adicional, cuando hace falta."
   },
   "valoraciones": [
     {
