@@ -473,13 +473,13 @@
   }
   function prepararModoAutomatico() {
     if (modoWeb() !== 'instantanea' || $('#pasos')) return;
-    // 1) Sin WhatsApp antes del pago: se quitan el botón flotante y el del contacto; queda «Necesito ayuda».
-    const fab = $('.fab'); if (fab) { fab.style.display = 'none'; fab.removeAttribute('href'); }
+    // 1) WhatsApp visible para consultas (botón flotante y contacto), por decisión de los dueños (5/12/2026).
+    //    La reserva sigue siendo por el calendario; el botón flotante se oculta mientras se está reservando.
+    //    Junto al WhatsApp del contacto se agrega «Necesito ayuda».
     const wa = $('#contacto .btn--wa');
-    if (wa) {
+    if (wa && !$('#contacto [data-ayuda]')) {
       const b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.ayuda = '1'; b.textContent = 'Necesito ayuda';
-      wa.replaceWith(b);
-      const p = $('#contacto p'); if (p) p.textContent = 'Escribinos y te respondemos a la brevedad.';
+      wa.after(b);
     }
     const faq = [...$$('#faq details')].find(d => /Cómo reservo/.test(d.querySelector('summary').textContent));
     if (faq) faq.querySelector('p').textContent = conTarjeta()
