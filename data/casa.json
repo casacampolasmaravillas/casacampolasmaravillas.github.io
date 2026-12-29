@@ -72,7 +72,7 @@
   "capacidad_maxima": 11,
   "horarios": {
     "ingreso": "desde las 15:00",
-    "salida": "hasta las 11:00"
+    "salida": "hasta las 10:00"
   },
   "tarifas": {
     "moneda": "ARS",

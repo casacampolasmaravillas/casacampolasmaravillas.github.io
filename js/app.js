@@ -31,6 +31,7 @@
   // [número de foto, categoría, descripción] en el orden en que se muestran
   const FOTOS = [
     [7, 'pileta', 'Pileta exclusiva de la casa, rodeada de parque'], [21, 'exterior', 'Frente de la casa de campo'],
+    [43, 'vistas', 'Vista a las Sierras de los Comechingones desde la terraza'],
     [3, 'parque', 'Mesas largas en el parque'], [12, 'interior', 'Living comedor con sofá cama esquinero'],
     [6, 'pileta', 'Pileta y parque'], [31, 'dormitorios', 'Dormitorio con cama matrimonial e individual'],
     [20, 'vistas', 'Vista a las sierras'], [14, 'interior', 'Cocina equipada'], [5, 'parque', 'Asador y mesas'],
@@ -43,7 +44,11 @@
     [9, 'parque', 'Asador para el grupo'], [17, 'interior', 'Living'], [38, 'exterior', 'Ingreso y escalera a la terraza'],
     [2, 'parque', 'Parque con árboles'], [22, 'parque', 'Parque con árboles y sombra'], [24, 'exterior', 'Tranquera de ingreso'],
     [25, 'exterior', 'Ingreso a la propiedad'], [33, 'dormitorios', 'Placard'], [34, 'dormitorios', 'Vestidor'],
-    [35, 'dormitorios', 'Vestidor'], [36, 'bano', 'Ducha'], [37, 'bano', 'Baño']
+    [35, 'dormitorios', 'Vestidor'], [36, 'bano', 'Ducha'], [37, 'bano', 'Baño'],
+    [40, 'exterior', 'La casa rodeada de monte nativo'], [42, 'vistas', 'Las sierras desde la casa en un día nublado'],
+    [46, 'vistas', 'Arcoíris sobre el campo'], [39, 'exterior', 'Frente de la casa con flores'],
+    [44, 'vistas', 'Sierras y monte nativo'], [41, 'exterior', 'La casa entre los árboles'],
+    [47, 'vistas', 'Arcoíris sobre el camino de ingreso'], [45, 'vistas', 'Panorámica de las sierras']
   ];
   const src = (n, sm) => `img/fotos/foto-${String(n).padStart(2, '0')}${sm ? '-sm' : ''}.jpg`;
   let cat = 'todas', expanded = false, lbList = [], lbIdx = 0;
@@ -377,7 +382,7 @@
       'La persona titular debe ser <strong>mayor de 18 años</strong>, presentar su DNI al ingresar y es responsable del grupo y de sus visitas durante la estadía. Se respetan las <a href="#normas">normas de la casa</a>.',
       'Los intereses o costos de financiación del medio de pago que elijas quedan a tu cargo.',
       'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
-      'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 11:00.'
+      'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 10:00.'
     ],
     instantanea_transferencia: [
       'La <strong>seña es el 50 %</strong> del total y se paga por <strong>transferencia a Naranja X</strong>. Tenés <strong>60 minutos</strong> para transferir y subir la imagen del comprobante; si no, las fechas se liberan.',
@@ -386,21 +391,21 @@
       'El 50 % restante se paga <strong>al ingresar</strong>, en efectivo o por transferencia a Naranja X. No se cobra depósito de garantía.',
       'La persona titular debe ser <strong>mayor de 18 años</strong>, presentar su DNI al ingresar y es responsable del grupo y de sus visitas durante la estadía. Se respetan las <a href="#normas">normas de la casa</a>.',
       'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda.',
-      'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 11:00.'
+      'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 10:00.'
     ],
     whatsapp: [
       'Para reservar se abona una <strong>seña del 50 %</strong> por transferencia. El <strong>50 % restante se paga al ingresar</strong>.',
       'La reserva queda <strong>confirmada cuando la seña está acreditada</strong> y te lo confirmamos. Enviar la solicitud o el comprobante todavía no la confirma.',
       'Si no se abona la seña, tus fechas quedan con <strong>preferencia por 48 horas</strong>. Después se liberan.',
       'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda.',
-      'Ingreso desde las 15:00 (si llegás más tarde, avisanos) · Salida hasta las 11:00. Ver las <a href="#normas">normas de la casa</a>.'
+      'Ingreso desde las 15:00 (si llegás más tarde, avisanos) · Salida hasta las 10:00. Ver las <a href="#normas">normas de la casa</a>.'
     ],
     solicitud: [
       'Enviar la solicitud <strong>no reserva las fechas ni tiene costo</strong>. Revisamos la disponibilidad y te respondemos.',
       'Si aprobamos tu solicitud, te guardamos las fechas <strong>48 horas</strong> para que pagues la <strong>seña del 50 %</strong>. Si no se acredita en ese plazo, las fechas se liberan.',
       'La reserva queda <strong>confirmada cuando la seña está acreditada</strong> y te lo confirmamos. El <strong>50 % restante se paga al ingresar</strong>.',
       'Cancelación voluntaria o no presentación: la seña no se reintegra, salvo en los casos que la ley establece (por ejemplo, el <a href="arrepentimiento.html">derecho de arrepentimiento</a>). Si no podemos cumplir tu reserva o hubo un cobro indebido, te devolvemos lo que corresponda. Si por un problema de disponibilidad no podemos confirmar tus fechas, te devolvemos el <strong>100 % de la seña</strong>.',
-      'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 11:00.'
+      'Ingreso desde las 15:00 (si llegás más tarde, avisanos para coordinar la recepción) · Salida hasta las 10:00.'
     ]
   };
   let terminosOriginales = null;

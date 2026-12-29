@@ -45,7 +45,7 @@
   }
   const huespedes = v => `${v.huespedes} ${v.huespedes === 1 ? 'huésped' : 'huéspedes'}${v.menores ? ` (${v.adultos} ${v.adultos === 1 ? 'adulto' : 'adultos'} y ${v.menores} ${v.menores === 1 ? 'menor' : 'menores'})` : ''}`;
   const horIn = v => (v.horarios && v.horarios.ingreso) || 'desde las 15:00';
-  const horOut = v => (v.horarios && v.horarios.salida) || 'hasta las 11:00';
+  const horOut = v => (v.horarios && v.horarios.salida) || 'hasta las 10:00';
 
   const MAX = 1400000;
   async function prepararImagen(file) {

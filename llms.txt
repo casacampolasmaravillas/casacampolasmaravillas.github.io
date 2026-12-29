@@ -22,7 +22,7 @@
 - Con el comprobante enviado, las fechas quedan protegidas mientras se verifica el pago: revisión inicial dentro de las 12 horas y, si hace falta más tiempo, siguen protegidas hasta la decisión de los dueños.
 - La reserva queda confirmada recién cuando se verifica que la transferencia está acreditada; enviar el comprobante no la confirma.
 - Cancelación voluntaria o no presentación: la seña no se reintegra, salvo los casos legales (derecho de arrepentimiento: https://casacampolasmaravillas.github.io/arrepentimiento.html).
-- Ingreso desde las 15:00. Salida hasta las 11:00.
+- Ingreso desde las 15:00. Salida hasta las 10:00.
 
 ## Contacto
 - Disponibilidad, precio y reserva: en el calendario de la web (https://casacampolasmaravillas.github.io/#reservar). Para dudas antes de reservar, el botón «Necesito ayuda» de la web.
